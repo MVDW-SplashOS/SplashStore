@@ -5,6 +5,7 @@ The app store of SplashOS, written in Rust with GTK 4 and libadwaita: the front 
 - **Discover**: the app of the day, stories about a few apps that belong together, and what is trending, popular, new, and made for SplashOS.
 - **Search**: just start typing. Names, keywords and what an app does; the most popular of the good matches first.
 - **An app**: screenshots, what it is, what is new, ratings and reviews, its size and age rating, its add-ons, and in plain words what it may do on your computer.
+- **Terminal**: compilers and other tools without a window. The page says what to type, and Open starts them in a terminal.
 - **Installed** and **Updates**: open, uninstall (its data to the trash if you want), remove what no app needs any more, and see what is new before you update.
 - Updates by itself, in the background and not on a metered connection. That, and whether apps are for everyone or only for you, is in Settings, under Apps.
 - Opens `appstream:` links, `.flatpakref` and `.flatpak` files. What does not come from the Store is only installed after you agreed.

@@ -293,6 +293,12 @@ impl Shop {
 
     pub fn open(&self, id: &str) {
         if let Some(a) = self.installed(id) {
+            if let Some(app) = self.app(id).filter(|a| a.terminal) {
+                if !flatpak::open_terminal(id) {
+                    (self.fail.borrow())(&a.name, &format!("Type “{}” in a terminal", app.commands[0]));
+                }
+                return;
+            }
             let context = gtk::gdk::Display::default().map(|d| d.app_launch_context());
             if let Err(e) = flatpak::open(&a, context.as_ref()) {
                 (self.fail.borrow())(&a.name, &e);

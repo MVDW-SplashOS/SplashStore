@@ -40,7 +40,7 @@
     <categories><category>Utility</category></categories><custom><value key="splashos::kind">own</value></custom>
     <bundle type="flatpak">app/com.splashos.Hello/x86_64/stable</bundle></component>
   <component type="console-application"><id>org.example.Term</id><name>Term</name><summary>For the terminal</summary>
-    <categories><category>Development</category></categories><bundle type="flatpak">app/org.example.Term/x86_64/stable</bundle></component>
+    <categories><category>Development</category></categories><provides><binary>trm</binary><binary>trm-fmt</binary></provides><bundle type="flatpak">app/org.example.Term/x86_64/stable</bundle></component>
   <component type="addon"><id>org.example.Paint.Brushes</id><name>Brushes</name><summary>More brushes</summary><extends>org.example.Paint</extends>
     <bundle type="flatpak">runtime/org.example.Paint.Brushes/x86_64/stable</bundle></component>
   <component type="runtime"><id>org.gnome.Platform</id><name>Platform</name><summary>x</summary><bundle type="flatpak">runtime/org.gnome.Platform/x86_64/51</bundle></component>

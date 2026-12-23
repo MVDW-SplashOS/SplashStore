@@ -240,6 +240,8 @@ fn trouble(w: &Rc<Window>, stage: &Stage) {
     assert!(stage.version("org.example.Chess").is_none());
 
     // not in any catalogue
+    w.open_app("org.example.Term");
+    until("what to type", || says(&w.window, if splash_store::flatpak::commands() { "trm  trm-fmt" } else { "flatpak run org.example.Term" }));
     w.open_app("no.such.App");
     settle(200);
     assert!(says(&top(w), "does not have this app"));

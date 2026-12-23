@@ -36,6 +36,10 @@ pub struct App {
     pub summary: String,
     pub developer: String,
     pub categories: Vec<String>,
+    /// it has no window
+    pub terminal: bool,
+    /// what to type there
+    pub commands: Vec<String>,
     pub kind: Kind,
     /// what SplashOS changed
     pub note: String,
@@ -191,8 +195,18 @@ fn component(xml: &str, start: usize, source: &Arc<Source>, langs: &[String]) ->
     let developer = child(&c, "developer").map(|d| text(local(&d, "name", langs))).filter(|d| !d.is_empty()).unwrap_or_else(|| text(local(&c, "developer_name", langs)));
     let newest = child(&c, "releases").and_then(|r| r.children().filter(|r| r.has_tag_name("release")).max_by_key(when));
     let keywords: Vec<String> = c.children().filter(|k| k.has_tag_name("keywords") && suits(k, langs).is_some()).flat_map(|k| k.children().filter_map(|w| w.text().map(one_line)).collect::<Vec<_>>()).collect();
-    let categories = list("categories", "category");
-    let words = format!("{}\n{}\n{}\n{}\n{}", name, keywords.join("\n"), summary, developer, id).to_lowercase();
+    let mut categories = list("categories", "category");
+    let terminal = kind == "console-application";
+    let mut commands = Vec::new();
+    if terminal {
+        categories.push(TERMINAL.into());
+        commands = list("provides", "binary");
+        if commands.is_empty() {
+            // the short name, which every app has (flatpak-commands in SplashOS)
+            commands.push(id.rsplit('.').next().unwrap_or(&id).to_lowercase());
+        }
+    }
+    let words = format!("{}\n{}\n{}\n{}\n{}\n{}", name, keywords.join("\n"), commands.join("\n"), summary, developer, id).to_lowercase();
     Some(Found::App(App {
         kind: match custom("splashos::kind").as_str() {
             "own" => Kind::Own,
@@ -207,9 +221,12 @@ fn component(xml: &str, start: usize, source: &Arc<Source>, langs: &[String]) ->
         license: text(child(&c, "project_license")),
         span: (start as u64, xml.len()),
         source: source.clone(),
-        id, name, summary, developer, categories, reference, words,
+        id, name, summary, developer, categories, terminal, commands, reference, words,
     }))
 }
+
+/// The category of everything without a window; AppStream has none for it.
+pub const TERMINAL: &str = "X-Terminal";
 
 fn when(r: &Node) -> i64 {
     r.attribute("timestamp").and_then(|t| t.parse().ok()).or_else(|| r.attribute("date").and_then(day)).unwrap_or(0)
@@ -518,6 +535,11 @@ mod tests {
         let find = |q: &str| c.search(q, |id| if id == "org.example.Chess" { 0 } else { 9 }).iter().map(|a| a.name.clone()).collect::<Vec<_>>();
         assert_eq!(find("paint")[0], "Paint");
         assert_eq!(find("PAI"), ["Paint", "Paintball"]);
+        // what to type
+        assert_eq!(find("trm-fmt"), ["Term"]);
+        let term = c.get("org.example.Term").unwrap();
+        assert!(term.is(&[TERMINAL]) && !c.get("org.example.Chess").unwrap().terminal);
+        assert_eq!(term.commands, ["trm", "trm-fmt"]);
         // a keyword, and a word of the summary
         assert_eq!(find("drawing"), ["Paint"]);
         assert_eq!(find("board game"), ["Chess"]);

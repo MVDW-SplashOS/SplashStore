@@ -191,6 +191,15 @@ pub fn page(shop: &Rc<Shop>, a: &Arc<App>, hands: &discover::Hands) -> gtk::Widg
         b.append(&l);
     }
 
+    if a.terminal {
+        let (title, words) = if flatpak::commands() { ("For the terminal: type".to_string(), a.commands.join("  ")) } else { ("For the terminal".into(), format!("flatpak run {}", a.id)) };
+        let row = adw::ActionRow::builder().title(title).subtitle(glib::markup_escape_text(&words)).subtitle_selectable(true).css_classes(["property", "commands"]).build();
+        row.add_prefix(&gtk::Image::from_icon_name("utilities-terminal-symbolic"));
+        let l = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+        l.append(&row);
+        b.append(&l);
+    }
+
     let facts = gtk::FlowBox::builder().homogeneous(true).selection_mode(gtk::SelectionMode::None).min_children_per_line(2).max_children_per_line(6).row_spacing(12).css_classes(["facts"]).build();
     let rating = shop.front.borrow().ratings.get(&a.id).copied();
     if let Some((avg, n)) = rating {

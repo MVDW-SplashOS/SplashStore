@@ -44,3 +44,6 @@ gridview.apps > child { padding: 6px 12px; border-radius: 18px; }
 .narrow .hero-icon.big { -gtk-icon-size: 84px; }
 .narrow .hero-icon.small { -gtk-icon-size: 48px; }
 .narrow .detail-head { padding: 14px; }
+
+/* what to type */
+.commands .subtitle { font-family: monospace; }
