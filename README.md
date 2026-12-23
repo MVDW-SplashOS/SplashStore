@@ -1,0 +1,35 @@
+# Store
+
+The app store of SplashOS, written in Rust with GTK 4 and libadwaita: the front page of Apple's App Store in a window that follows GNOME's design.
+
+- **Discover**: the app of the day, stories about a few apps that belong together, and what is trending, popular, new, and made for SplashOS.
+- **Search**: just start typing. Names, keywords and what an app does; the most popular of the good matches first.
+- **An app**: screenshots, what it is, what is new, ratings and reviews, its size and age rating, its add-ons, and in plain words what it may do on your computer.
+- **Installed** and **Updates**: open, uninstall (its data to the trash if you want), remove what no app needs any more, and see what is new before you update.
+- Updates by itself, in the background and not on a metered connection. That, and whether apps are for everyone or only for you, is in Settings, under Apps.
+- Opens `appstream:` links, `.flatpakref` and `.flatpak` files. What does not come from the Store is only installed after you agreed.
+
+## Where the apps come from
+
+From the sources flatpak has. On SplashOS that is <https://usrpkg.splashos.com>: everything on Flathub, some of it changed for SplashOS, and packages that are only there. The Store says which are which. [UserPackages](https://github.com/MVDW-SplashOS/UserPackages) makes that repository, and the front page with it. With other sources, Flathub's for example, the Store works too.
+
+Reviews are from [ODRS](https://odrs.gnome.org), which GNOME and KDE use as well. They can be read here, not written. The Store sends the service the app and your language, and nothing that says who you are.
+
+## Building
+
+    cargo build --release
+
+Needs GTK 4.12, libadwaita 1.5 and libflatpak 1.12, and `curl` to run. `packaging/` is the recipe for SplashBuilder; every push to `main` publishes the package.
+
+`splash-store --updates` does the background updates once.
+
+## Tests
+
+`cargo test`. The window test makes a flatpak repository of tiny apps (it needs `flatpak` and `ostree`) and really installs, updates and removes them, in a folder of its own and without the network:
+
+    env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 GTK_A11Y=none GSETTINGS_BACKEND=memory \
+      dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a cargo test --test gui
+
+`SPLASH_SHOTS=folder` leaves pictures of every page there.
+
+`src/catalog.rs` reads the catalogue, `src/flatpak.rs` does the work, `src/shop.rs` is what all pages look at.

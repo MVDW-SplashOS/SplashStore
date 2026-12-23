@@ -1,0 +1,11 @@
+[Unit]
+Description=Looks for updates of apps now and then
+ConditionUser=!@system
+
+[Timer]
+OnStartupSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

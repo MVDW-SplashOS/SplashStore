@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Store
+Comment=Get apps and keep them up to date
+Exec=splash-store %U
+Icon=com.splashos.Store
+Terminal=false
+Categories=GTK;System;PackageManager;
+Keywords=app;apps;store;install;uninstall;remove;update;updates;software;games;flatpak;flathub;download;
+StartupNotify=true
+MimeType=x-scheme-handler/appstream;application/vnd.flatpak.ref;application/vnd.flatpak;

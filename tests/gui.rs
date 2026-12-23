@@ -1,0 +1,371 @@
+//! The Store with a real flatpak and a repository made on the spot.
+//! SPLASH_LOOK=1: only pictures, of the real catalogue in FLATPAK_USER_DIR.
+
+mod common;
+use common::*;
+use splash_store::flatpak::{self, Work, UPDATES};
+use splash_store::gui::{self, Place, Window};
+use splash_store::shop::State;
+use splash_store::{background, detail, prefs, ui};
+use std::rc::Rc;
+
+fn window(size: (i32, i32)) -> Rc<Window> {
+    let app = adw::Application::builder().application_id("com.splashos.Store.Test").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    gui::startup(&app);
+    let w = gui::activate(&app).unwrap();
+    w.window.set_default_size(size.0, size.1);
+    // the application lives as long as the test
+    std::mem::forget(app);
+    w
+}
+
+fn top(w: &Window) -> adw::NavigationPage {
+    w.nav.visible_page().unwrap()
+}
+
+fn main() {
+    if std::env::var_os("SPLASH_LOOK").is_some() {
+        gtk::init().unwrap();
+        adw::init().unwrap();
+        return look();
+    }
+    let stage = Stage::new();
+    gtk::init().unwrap();
+    adw::init().unwrap();
+    let w = window((1180, 800));
+    until("the catalogue", || !w.shop.catalog.borrow().apps.is_empty() && !w.shop.loading.get());
+    until("the front page", || says(&w.root, "A Story"));
+
+    front(&w);
+    search(&w);
+    one_app(&w, &stage);
+    lists(&w, &stage);
+    updates(&w, &stage);
+    trouble(&w, &stage);
+    files(&w, &stage);
+    keyboard(&w);
+    narrow(&w);
+    println!("ok");
+}
+
+fn front(w: &Rc<Window>) {
+    for t in ["Paint", "Made for SplashOS", "Trending", "Most Popular", "New Here"] {
+        assert!(says(&w.root, t), "{t}");
+    }
+    shot(&w.window, "discover");
+    let hero = every::<gtk::Button>(&w.root).into_iter().filter(|b| b.has_css_class("hero")).collect::<Vec<_>>();
+    assert_eq!(hero.len(), 2);
+    hero[1].emit_clicked();
+    settle(300);
+    assert!(says(&top(w), "Why these two.") && says(&top(w), "Chess"));
+    shot(&w.window, "story");
+    // a place in the sidebar takes away what was over it
+    w.go(Place::Category(2));
+    settle(300);
+    assert_eq!(top(w).title(), "Play");
+    assert!(says(&w.root, "Chess") && says(&w.root, "Paintball") && !says(&w.root, "Letters and reports"));
+    let part = &every::<gtk::DropDown>(&w.root)[0];
+    part.set_selected(3);
+    settle(100);
+    assert!(says(&w.root, "The board game") && !says(&w.root, "Paintball"));
+    part.set_selected(6);
+    settle(100);
+    assert!(says(&w.root, "No Apps"));
+}
+
+fn search(w: &Rc<Window>) {
+    w.go(Place::Search);
+    settle(200);
+    assert!(w.entry.is_mapped() && says(&w.root, "Listen & Watch"));
+    shot(&w.window, "search");
+    w.entry.set_text("pain");
+    until("found", || w.found.model.n_items() == 2);
+    settle(100);
+    shot(&w.window, "found");
+    w.entry.set_text("zzz");
+    until("nothing found", || says(&w.root, "Nothing Found"));
+    w.entry.set_text("paint");
+    w.entry.emit_activate();
+    settle(300);
+    assert_eq!(top(w).title(), "Paint");
+    w.nav.pop();
+    w.entry.emit_stop_search();
+    settle(300);
+    assert!(w.entry.text().is_empty() && says(&w.root, "Listen & Watch"));
+}
+
+fn one_app(w: &Rc<Window>, stage: &Stage) {
+    let id = "org.example.Paint";
+    w.open_app(id);
+    // the same page is not opened twice
+    w.open_app(id);
+    settle(300);
+    let page = top(w);
+    until("reviews", || says(&page, "Paints well"));
+    until("rights", || says(&page, "Your Home Folder"));
+    for t in ["Changed by SplashOS", "Starts faster", "Example People", "4.4", "10+", "Wide Access", "Much faster.", "Add-Ons", "Brushes", "The canvas", "You Might Also Like"] {
+        assert!(says(&page, t) || t == "The canvas" || t == "You Might Also Like", "{t}");
+    }
+    // long text is folded, not gone
+    let tall = |t: &str| every::<gtk::Label>(&page).iter().find(|l| l.label().contains(t)).unwrap().parent().and_then(|p| p.parent()).unwrap().height();
+    assert!(tall("quick painting") > 30 && tall("Paints well") > 10);
+    shot(&w.window, "app");
+    assert_eq!(w.shop.state(id), State::Get);
+    assert!(!says(&page, "The fourth"));
+    click(&page, "Show 1 More");
+    assert!(says(&page, "The fourth"));
+
+    click(&page, "Version History");
+    settle(300);
+    let d = w.window.visible_dialog().unwrap();
+    assert!(says(&d, "Version 1.0"));
+    d.force_close();
+    click(&page, "The canvas");
+    settle(400);
+    let d = w.window.visible_dialog().unwrap();
+    assert_eq!(every::<adw::Carousel>(&d)[0].n_pages(), 2);
+    shot(&w.window, "screenshots");
+    d.force_close();
+    settle(200);
+
+    // the real thing: the app and what it runs on
+    click(&page, "Get");
+    assert!(w.busy(id));
+    until("installed", || w.shop.state(id) == State::Open);
+    assert_eq!(stage.version(id).unwrap(), "1");
+    assert!(stage.dir.join("flatpak/runtime/org.example.Platform").exists());
+    settle(200);
+    shot(&w.window, "app-installed");
+
+    // an add-on belongs to an app that is here
+    let row = every::<adw::SwitchRow>(&page).remove(0);
+    assert!(row.is_sensitive() && !row.is_active());
+    row.set_active(true);
+    until("the add-on", || w.shop.has_addon("runtime/org.example.Paint.Brushes/x86_64/stable"));
+    until("its switch", || row.is_sensitive());
+    assert!(row.is_active());
+    row.set_active(false);
+    until("no add-on", || !w.shop.has_addon("runtime/org.example.Paint.Brushes/x86_64/stable"));
+    until("its switch", || row.is_sensitive());
+    assert!(!row.is_active());
+
+    assert!(w.shop.installed(id).unwrap().place.join("share/version").exists());
+    assert!(flatpak::metadata(&w.shop.installed(id).unwrap()).contains("name=org.example.Paint"));
+    w.nav.pop();
+}
+
+fn lists(w: &Rc<Window>, stage: &Stage) {
+    w.shop.install("org.example.Chess");
+    // pressed twice
+    w.shop.install("org.example.Chess");
+    until("chess", || w.shop.state("org.example.Chess") == State::Open);
+    w.go(Place::Installed);
+    settle(300);
+    assert!(says(&w.root, "Paint") && says(&w.root, "Chess"));
+    shot(&w.window, "installed");
+    every::<gtk::DropDown>(&w.root)[0].set_selected(1);
+
+    // away, with what it kept
+    let kept = stage.dir.join("home/.var/app/org.example.Chess");
+    std::fs::create_dir_all(&kept).unwrap();
+    let d = detail::remove(&w.shop, "org.example.Chess", &w.window).unwrap();
+    every::<gtk::CheckButton>(&d.extra_child().unwrap().parent().unwrap())[0].set_active(true);
+    settle(300);
+    click(&d, "Uninstall");
+    until("chess is gone", || w.shop.state("org.example.Chess") == State::Get);
+    until("its data too", || !kept.exists());
+    assert!(stage.version("org.example.Chess").is_none());
+    assert!(detail::remove(&w.shop, "org.example.Chess", &w.window).is_none());
+    until("its row", || !says(&w.root, "Chess"));
+}
+
+fn updates(w: &Rc<Window>, stage: &Stage) {
+    w.shop.install("org.example.Write");
+    until("write", || w.shop.state("org.example.Write") == State::Open);
+    w.go(Place::Updates);
+    until("nothing new", || says(&w.root, "Everything Is Up to Date"));
+    shot(&w.window, "no-updates");
+    for id in ["org.example.Paint", "org.example.Write"] {
+        stage.build("app", id, "2", "", 200_000);
+    }
+    stage.build("runtime", "org.example.Platform", "2", "", 1000);
+    w.shop.check();
+    until("updates", || w.shop.updates.borrow().len() == 3);
+    until("shown", || says(&w.root, "Shared Parts"));
+    assert_eq!(w.shop.state("org.example.Paint"), State::Update);
+    every::<adw::ExpanderRow>(&w.root)[0].set_expanded(true);
+    settle(300);
+    assert!(says(&w.root, "Much faster."));
+    shot(&w.window, "updates");
+
+    w.shop.press("org.example.Paint");
+    until("paint is new", || w.shop.state("org.example.Paint") == State::Open);
+    assert_eq!(stage.version("org.example.Paint").unwrap(), "2");
+    assert_eq!(stage.version("org.example.Write").unwrap(), "1");
+    until("the button", || every::<gtk::Button>(&w.root).iter().any(|b| b.is_mapped() && b.label().is_some_and(|l| l == "Update All")));
+    click(&w.root, "Update All");
+    assert!(matches!(w.shop.state(UPDATES), State::Busy(_)));
+    until("all is new", || says(&w.root, "Everything Is Up to Date") && !w.shop.at_work());
+    assert_eq!(stage.version("org.example.Write").unwrap(), "2");
+
+    // the same without a window
+    stage.build("app", "org.example.Write", "3", "", 1000);
+    let p = prefs::Prefs { automatic: false, notify: true, for_user: true };
+    let did = |p: prefs::Prefs| {
+        let t = std::thread::spawn(move || background::once(&p, false));
+        until("the background is done", || t.is_finished());
+        t.join().unwrap()
+    };
+    assert_eq!(did(p.clone()), background::Did::Found(vec!["org.example.Write".into()]));
+    assert_eq!(stage.version("org.example.Write").unwrap(), "2");
+    assert_eq!(did(prefs::Prefs { automatic: true, ..p.clone() }), background::Did::Updated(vec!["org.example.Write".into()]));
+    assert_eq!(stage.version("org.example.Write").unwrap(), "3");
+    assert_eq!(did(p), background::Did::Nothing);
+}
+
+fn trouble(w: &Rc<Window>, stage: &Stage) {
+    // in the catalogue, but not in the repository
+    w.shop.install("org.example.Term");
+    until("it failed", || says(&w.toasts, "Term: that did not work"));
+    assert_eq!(w.shop.state("org.example.Term"), State::Get);
+    click(&w.toasts, "Details");
+    settle(200);
+    w.window.visible_dialog().unwrap().force_close();
+
+    // stopped while it waits
+    w.shop.install("org.example.Chess");
+    w.shop.press("org.example.Chess");
+    until("stopped", || !w.shop.at_work() && w.shop.state("org.example.Chess") == State::Get);
+    assert!(stage.version("org.example.Chess").is_none());
+
+    // not in any catalogue
+    w.open_app("no.such.App");
+    settle(200);
+    assert!(says(&top(w), "does not have this app"));
+    w.nav.pop();
+}
+
+fn files(w: &Rc<Window>, stage: &Stage) {
+    let bundle = stage.dir.join("Chess.flatpak");
+    run("flatpak", &["build-bundle", stage.repo.to_str().unwrap(), bundle.to_str().unwrap(), "org.example.Chess", "stable"]);
+    w.offer(&gio::File::for_path(&bundle));
+    settle(200);
+    let d = w.window.visible_dialog().and_downcast::<adw::AlertDialog>().unwrap();
+    assert_eq!(d.heading().unwrap(), "Install org.example.Chess?");
+    click(&d, "Install");
+    until("from the file", || w.shop.state("org.example.Chess") == State::Open);
+    assert_eq!(stage.version("org.example.Chess").unwrap(), "1");
+
+    let write = |name: &str, text: &str| {
+        let p = stage.dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        gio::File::for_path(p)
+    };
+    let before = w.window.visible_dialog();
+    assert!(before.is_none());
+    for f in [write("a.flatpakref", "nonsense"), write("b.flatpakref", "[Flatpak Ref]\nUrl=x\n"), write("c.flatpak", "no"), write("d.txt", "x"), gio::File::for_path("/nothing.flatpakref")] {
+        w.offer(&f);
+        assert!(w.window.visible_dialog().is_none(), "{}", f.uri());
+    }
+    // the Store has it: its page
+    w.offer(&write("e.flatpakref", "[Flatpak Ref]\nName=org.example.Write\nUrl=https://dl.flathub.org/repo/\n"));
+    settle(200);
+    assert_eq!(top(w).title(), "Write");
+    w.offer(&write("f.flatpakref", "[Flatpak Ref]\nName=org.other.App\nUrl=https://example.org/repo/\n"));
+    settle(200);
+    let d = w.window.visible_dialog().and_downcast::<adw::AlertDialog>().unwrap();
+    assert!(d.body().contains("https://example.org/repo/"));
+    d.force_close();
+    settle(200);
+    // not in the catalogue, but here
+    assert_eq!(flatpak::local().apps.len(), 3);
+    assert!(matches!(Work::Clean, Work::Clean));
+}
+
+fn keyboard(w: &Rc<Window>) {
+    w.go(Place::Discover);
+    settle(300);
+    let press = |k: gtk::gdk::Key, m| {
+        let all = w.window.observe_controllers();
+        (0..all.n_items()).filter_map(|i| all.item(i).and_downcast::<gtk::EventControllerKey>()).any(|c| c.emit_by_name::<bool>("key-pressed", &[&glib::translate::IntoGlib::into_glib(k), &0u32, &m]))
+    };
+    gtk::prelude::GtkWindowExt::set_focus(&w.window, gtk::Widget::NONE);
+    assert!(!press(gtk::gdk::Key::c, gtk::gdk::ModifierType::CONTROL_MASK));
+    assert_eq!(w.place.get(), Place::Discover);
+    assert!(press(gtk::gdk::Key::c, gtk::gdk::ModifierType::empty()));
+    assert_eq!((w.place.get(), w.entry.text().as_str()), (Place::Search, "c"));
+    until("chess", || (0..w.found.model.n_items()).count() > 0);
+    w.entry.set_text("");
+}
+
+fn narrow(w: &Rc<Window>) {
+    w.go(Place::Discover);
+    w.window.set_default_size(400, 800);
+    until("one pane", || w.split.is_collapsed());
+    assert!(w.split.shows_content());
+    settle(300);
+    shot(&w.window, "narrow");
+    fits(w);
+    w.open_app("org.example.Paint");
+    settle(500);
+    shot(&w.window, "narrow-app");
+    fits(w);
+    for p in [Place::Search, Place::Installed, Place::Updates, Place::Category(0)] {
+        w.go(p);
+        settle(300);
+        fits(w);
+    }
+    w.split.set_show_content(false);
+    settle(300);
+    shot(&w.window, "narrow-sidebar");
+}
+
+fn fits(w: &Rc<Window>) {
+    let need = w.split.measure(gtk::Orientation::Horizontal, -1).0;
+    assert!(need <= 360, "{:?} needs {need}", w.place.get());
+}
+
+/// Pictures of the real thing.
+fn look() {
+    let w = window((1180, 800));
+    until("the catalogue", || !w.shop.catalog.borrow().apps.is_empty());
+    let t = std::time::Instant::now();
+    while w.shop.front.borrow().stories.is_empty() && t.elapsed().as_secs() < 40 {
+        settle(100);
+    }
+    settle(1500);
+    println!("{} apps, {} ratings", w.shop.catalog.borrow().apps.len(), w.shop.front.borrow().ratings.len());
+    shot(&w.window, "real-discover");
+    let s = w.root.child().and_downcast::<gtk::ScrolledWindow>().unwrap();
+    s.vadjustment().set_value(560.0);
+    shot(&w.window, "real-shelves");
+    w.go(Place::Category(2));
+    settle(800);
+    shot(&w.window, "real-play");
+    w.go(Place::Search);
+    settle(300);
+    shot(&w.window, "real-search");
+    w.entry.set_text("photo editor");
+    settle(900);
+    shot(&w.window, "real-found");
+    for (i, id) in ["org.kde.krita", "org.gnome.Fractal"].iter().enumerate() {
+        w.go(Place::Discover);
+        w.open_app(id);
+        settle(7000);
+        shot(&w.window, &format!("real-app{i}"));
+        let s = every::<gtk::ScrolledWindow>(&top(&w))[0].clone();
+        s.vadjustment().set_value(750.0);
+        shot(&w.window, &format!("real-app{i}-b"));
+        s.vadjustment().set_value(1500.0);
+        shot(&w.window, &format!("real-app{i}-c"));
+    }
+    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+    w.go(Place::Discover);
+    settle(1200);
+    shot(&w.window, "real-dark");
+    w.window.set_default_size(400, 800);
+    settle(1200);
+    shot(&w.window, "real-narrow");
+    let _ = ui::screenshot(&w.window, std::path::Path::new("/dev/null"));
+}

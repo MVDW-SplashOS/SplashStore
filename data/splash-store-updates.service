@@ -1,0 +1,11 @@
+[Unit]
+Description=Updates of apps from the SplashOS Store
+# not for the login screen
+ConditionUser=!@system
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/splash-store --updates
+Slice=background.slice
+Nice=10
+IOSchedulingClass=idle

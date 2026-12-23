@@ -1,0 +1,15 @@
+use gtk::prelude::*;
+use splash_store::{background, gui, ui, APP_ID};
+
+fn main() -> gtk::glib::ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("--updates") {
+        return background::run();
+    }
+    let app = ui::application(APP_ID, gtk::gio::ApplicationFlags::HANDLES_OPEN);
+    app.connect_startup(gui::startup);
+    app.connect_activate(|app| {
+        gui::activate(app);
+    });
+    app.connect_open(|app, files, _| gui::open(app, files));
+    app.run()
+}

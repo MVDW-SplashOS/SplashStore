@@ -1,0 +1,39 @@
+{
+  "api": 1,
+  "groups": [
+    {
+      "title": "Updates",
+      "settings": [
+        {
+          "key": "automatic",
+          "type": "switch",
+          "title": "Update Apps Automatically",
+          "subtitle": "In the background, not on a metered connection",
+          "default": true
+        },
+        {
+          "key": "notify",
+          "type": "switch",
+          "title": "Tell About Updates",
+          "subtitle": "When apps were updated, or can be",
+          "default": true
+        }
+      ]
+    },
+    {
+      "title": "Installing",
+      "settings": [
+        {
+          "key": "scope",
+          "type": "choice",
+          "title": "Install Apps For",
+          "choices": [
+            { "value": "system", "title": "Everyone on this computer" },
+            { "value": "user", "title": "Only you" }
+          ],
+          "default": "system"
+        }
+      ]
+    }
+  ]
+}
