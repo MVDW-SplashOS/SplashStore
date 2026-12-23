@@ -215,7 +215,7 @@ impl Window {
         let search = gtk::Stack::new();
         let w = Rc::new(Window { window, shop, split, sidebar, nav, root, entry, found, place: Cell::new(Place::Discover), places, title, badge, toasts, settings: RefCell::new(settings), hands: RefCell::default(), search });
         to.replace(Rc::downgrade(&w));
-        let (a, b) = (Rc::downgrade(&w), Rc::downgrade(&w));
+        let (a, b, c) = (Rc::downgrade(&w), Rc::downgrade(&w), Rc::downgrade(&w));
         w.hands.replace(Some(Rc::new(Hands {
             open: go,
             story: Rc::new(move |s| {
@@ -226,6 +226,11 @@ impl Window {
             list: Rc::new(move |t, apps| {
                 if let Some(w) = b.upgrade() {
                     w.open_list(t, apps);
+                }
+            }),
+            kind: Rc::new(move |i| {
+                if let Some(w) = c.upgrade() {
+                    w.go(Place::Category(i));
                 }
             }),
         })));
@@ -380,19 +385,9 @@ impl Window {
     }
 
     fn make_search(self: &Rc<Self>) {
-        let tiles = gtk::FlowBox::builder().homogeneous(true).min_children_per_line(2).max_children_per_line(4).selection_mode(gtk::SelectionMode::None).row_spacing(12).column_spacing(12).valign(gtk::Align::Start).css_classes(["page", "category-tiles"]).build();
-        for c in CATEGORIES {
-            let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["card", "category", c.key]).build();
-            b.append(&gtk::Image::builder().icon_name(c.icon).pixel_size(32).build());
-            b.append(&gtk::Label::builder().label(c.title).css_classes(["heading"]).build());
-            tiles.insert(&b, -1);
-        }
-        let me = Rc::downgrade(self);
-        tiles.connect_child_activated(move |_, c| {
-            if let Some(w) = me.upgrade() {
-                w.go(Place::Category(c.index() as usize));
-            }
-        });
+        let tiles = discover::categories(&self.hands().kind);
+        tiles.set_valign(gtk::Align::Start);
+        tiles.add_css_class("page");
         let none = adw::StatusPage::builder().icon_name("edit-find-symbolic").title("Nothing Found").description("Try other words").build();
         self.search.add_named(&discover::scroller(&tiles, 900), Some("start"));
         self.search.add_named(&self.found.widget, Some("found"));

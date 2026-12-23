@@ -28,10 +28,10 @@ jobs:
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "package version: $ver"
 
-      - name: Install the GTK4/libadwaita/flatpak dev libraries (verification build)
+      - name: Install the GTK4/libadwaita/flatpak/mpv dev libraries (verification build)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libflatpak-dev
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libflatpak-dev libmpv-dev
 
       - name: Set up the rust toolchain
         uses: dtolnay/rust-toolchain@stable

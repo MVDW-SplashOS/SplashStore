@@ -20,6 +20,7 @@
       <screenshot type="default"><caption>The canvas</caption>
         <image type="source" width="640" height="640">file://@DIR@/shot.png</image>
         <image type="thumbnail" width="320" height="320">file://@DIR@/shot.png</image></screenshot>
+      <screenshot><caption>It moves</caption><video codec="vp9" container="webm">https://example.org/film.webm</video></screenshot>
     </screenshots>
     <content_rating type="oars-1.1"><content_attribute id="social-chat">moderate</content_attribute><content_attribute id="money-gambling">none</content_attribute></content_rating>
     <releases><release version="1.0" timestamp="1700000000"/><release version="2.0" timestamp="1790000000"><description><p>Much faster.</p></description></release></releases>

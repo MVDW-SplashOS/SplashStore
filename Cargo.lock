@@ -671,6 +671,7 @@ dependencies = [
  "glib",
  "gtk4",
  "libadwaita",
+ "libc",
  "libflatpak",
  "roxmltree",
  "serde_json",

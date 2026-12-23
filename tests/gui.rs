@@ -1,5 +1,6 @@
 //! The Store with a real flatpak and a repository made on the spot.
-//! SPLASH_LOOK=1: only pictures, of the real catalogue in FLATPAK_USER_DIR.
+//! SPLASH_LOOK=1: only pictures, of the real catalogue in FLATPAK_USER_DIR;
+//! SPLASH_LOOK=front: of the front page; SPLASH_LOOK=film: of a video that plays.
 
 mod common;
 use common::*;
@@ -38,6 +39,7 @@ fn main() {
     until("the front page", || says(&w.root, "A Story"));
 
     front(&w);
+    videos(&w);
     search(&w);
     one_app(&w, &stage);
     lists(&w, &stage);
@@ -53,7 +55,15 @@ fn front(w: &Rc<Window>) {
     for t in ["Paint", "Made for SplashOS", "Trending", "Most Popular", "New Here"] {
         assert!(says(&w.root, t), "{t}");
     }
+    assert!(says(&w.root, "See Them in Action") && says(&w.root, "Categories"));
+    let covers = || every::<gtk::Picture>(&w.root).into_iter().filter(|p| p.paintable().is_some() && p.ancestor(gtk::Button::static_type()).is_some_and(|b| b.has_css_class("hero"))).count();
+    until("the picture of the story, and of the app of the day", || covers() == 2);
     shot(&w.window, "discover");
+    // a card of a category goes there
+    every::<gtk::Button>(&w.root).into_iter().find(|b| b.has_css_class("category") && says(b, "Play")).unwrap().emit_clicked();
+    assert_eq!(w.place.get(), Place::Category(2));
+    w.go(Place::Discover);
+    settle(300);
     let hero = every::<gtk::Button>(&w.root).into_iter().filter(|b| b.has_css_class("hero")).collect::<Vec<_>>();
     assert_eq!(hero.len(), 2);
     hero[1].emit_clicked();
@@ -72,6 +82,53 @@ fn front(w: &Rc<Window>) {
     part.set_selected(6);
     settle(100);
     assert!(says(&w.root, "No Apps"));
+}
+
+fn videos(w: &Rc<Window>) {
+    let clock = |d: &adw::Dialog| every::<gtk::Label>(d).iter().find_map(|l| l.label().split_once(" / ").map(|x| (x.0.to_string(), x.1.to_string())));
+    let film = |name: &str| every::<gtk::Button>(&top(w)).into_iter().find(|b| b.has_css_class(name)).unwrap();
+    w.open_app("org.example.Paint");
+    settle(300);
+    // ours, and the one it brings itself
+    assert_eq!(every::<gtk::Button>(&top(w)).iter().filter(|b| b.has_css_class("video")).count(), 2);
+    film("video").emit_clicked();
+    until("the player", || w.window.visible_dialog().is_some());
+    let d = w.window.visible_dialog().unwrap();
+    until("it plays", || clock(&d).is_some_and(|c| c.0 != "0:00" && c.1 == "0:03"));
+    click(&d, "Pause");
+    settle(400);
+    let at = clock(&d);
+    shot(&w.window, "video");
+    settle(1200);
+    assert_eq!(clock(&d), at, "paused");
+    click(&d, "Mute");
+    until("no sound", || every::<gtk::Button>(&d).iter().any(|b| b.tooltip_text().is_some_and(|t| t == "Sound On")));
+    every::<gtk::Button>(&d).into_iter().find(|b| b.icon_name().is_some_and(|i| i == "media-playback-start-symbolic") && b.has_css_class("flat")).unwrap().emit_clicked();
+    until("over, and its picture again", || every::<gtk::Button>(&d).iter().any(|b| b.has_css_class("film-start")));
+    d.force_close();
+    settle(300);
+    // one that is not there says so
+    w.nav.pop();
+    settle(300);
+    w.open_app("org.example.Chess");
+    settle(300);
+    film("video").emit_clicked();
+    until("the player", || w.window.visible_dialog().is_some());
+    let d = w.window.visible_dialog().unwrap();
+    until("it says so", || says(&d, "This video does not play now"));
+    d.force_close();
+    settle(300);
+    // closed while it plays, at any moment: nothing is left to draw or hear
+    w.go(Place::Discover);
+    settle(300);
+    for ms in [90, 200, 300, 400, 500, 650, 800] {
+        film("shot-button").emit_clicked();
+        until("from the front page", || w.window.visible_dialog().is_some());
+        settle(ms);
+        w.window.visible_dialog().unwrap().force_close();
+        until("closed", || w.window.visible_dialog().is_none());
+    }
+    settle(300);
 }
 
 fn search(w: &Rc<Window>) {
@@ -124,7 +181,8 @@ fn one_app(w: &Rc<Window>, stage: &Stage) {
     click(&page, "The canvas");
     settle(400);
     let d = w.window.visible_dialog().unwrap();
-    assert_eq!(every::<adw::Carousel>(&d)[0].n_pages(), 2);
+    // two videos, two screenshots
+    assert_eq!(every::<adw::Carousel>(&d)[0].n_pages(), 4);
     shot(&w.window, "screenshots");
     d.force_close();
     settle(200);
@@ -234,6 +292,7 @@ fn trouble(w: &Rc<Window>, stage: &Stage) {
     w.window.visible_dialog().unwrap().force_close();
 
     // stopped while it waits
+    w.shop.clean();
     w.shop.install("org.example.Chess");
     w.shop.press("org.example.Chess");
     until("stopped", || !w.shop.at_work() && w.shop.state("org.example.Chess") == State::Get);
@@ -328,6 +387,33 @@ fn fits(w: &Rc<Window>) {
     assert!(need <= 360, "{:?} needs {need}", w.place.get());
 }
 
+/// A trailer of the web, for real.
+fn film(w: &Rc<Window>) {
+    let app = std::env::var("SPLASH_APP").unwrap_or("org.kde.krita".into());
+    w.go(Place::Discover);
+    w.open_app(&app);
+    settle(5000);
+    shot(&w.window, "real-video");
+    let video = every::<gtk::Button>(&top(w)).into_iter().find(|b| b.has_css_class("video")).unwrap();
+    let t = std::time::Instant::now();
+    video.emit_clicked();
+    settle(500);
+    let d = w.window.visible_dialog().unwrap();
+    let clock = || every::<gtk::Label>(&d).iter().find(|l| l.label().contains(" / ")).map(|l| l.label().to_string());
+    while clock().is_none() && t.elapsed().as_secs() < 30 {
+        settle(100);
+    }
+    println!("plays after {:.1} s: {:?}", t.elapsed().as_secs_f64(), clock());
+    for i in 0..3 {
+        settle(5000);
+        println!("{:?}", clock());
+        shot(&w.window, &format!("real-film{i}"));
+    }
+    d.force_close();
+    settle(1000);
+    println!("closed");
+}
+
 /// Pictures of the real thing.
 fn look() {
     let w = window((1180, 800));
@@ -336,12 +422,33 @@ fn look() {
     while w.shop.front.borrow().stories.is_empty() && t.elapsed().as_secs() < 40 {
         settle(100);
     }
-    settle(1500);
+    settle(if std::env::var_os("SPLASH_LOOK").is_some_and(|l| l == "film") { 500 } else { 9000 });
     println!("{} apps, {} ratings", w.shop.catalog.borrow().apps.len(), w.shop.front.borrow().ratings.len());
+    if std::env::var_os("SPLASH_LOOK").is_some_and(|l| l == "film") {
+        return film(&w);
+    }
     shot(&w.window, "real-discover");
     let s = w.root.child().and_downcast::<gtk::ScrolledWindow>().unwrap();
-    s.vadjustment().set_value(560.0);
-    shot(&w.window, "real-shelves");
+    for i in 1..5 {
+        s.vadjustment().set_value(620.0 * i as f64);
+        settle(1000);
+        shot(&w.window, &format!("real-discover{i}"));
+    }
+    s.vadjustment().set_value(0.0);
+    let next = every::<gtk::Button>(&w.root).into_iter().find(|b| b.has_css_class("hero-go") && b.tooltip_text().is_some_and(|t| t == "Next")).unwrap();
+    next.emit_clicked();
+    settle(1200);
+    shot(&w.window, "real-hero");
+    let story = every::<gtk::Button>(&w.root).into_iter().filter(|b| b.has_css_class("hero")).nth(1).unwrap();
+    story.emit_clicked();
+    settle(1500);
+    shot(&w.window, "real-story");
+    if std::env::var_os("SPLASH_LOOK").is_some_and(|l| l == "dark") {
+        return finish(&w);
+    }
+    if std::env::var_os("SPLASH_LOOK").is_some_and(|l| l == "front") {
+        return;
+    }
     w.go(Place::Category(2));
     settle(800);
     shot(&w.window, "real-play");
@@ -365,6 +472,10 @@ fn look() {
         s.vadjustment().set_value(1500.0);
         shot(&w.window, &format!("real-app{i}-c"));
     }
+    finish(&w);
+}
+
+fn finish(w: &Rc<Window>) {
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
     w.go(Place::Discover);
     settle(1200);
@@ -372,5 +483,9 @@ fn look() {
     w.window.set_default_size(400, 800);
     settle(1200);
     shot(&w.window, "real-narrow");
+    if let Some(s) = w.root.child().and_downcast::<gtk::ScrolledWindow>() {
+        s.vadjustment().set_value(900.0);
+        shot(&w.window, "real-narrow1");
+    }
     let _ = ui::screenshot(&w.window, std::path::Path::new("/dev/null"));
 }

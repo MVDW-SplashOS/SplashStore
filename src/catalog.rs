@@ -2,6 +2,7 @@
 //! line per app stays in memory; the rest of its component is read from the
 //! file when its page opens.
 
+use crate::video::Video;
 use roxmltree::{Document, Node};
 use std::collections::HashMap;
 use std::fs::File;
@@ -98,6 +99,7 @@ pub struct Release {
 pub struct Details {
     pub description: Vec<Block>,
     pub shots: Vec<Shot>,
+    pub videos: Vec<Video>,
     pub releases: Vec<Release>,
     pub urls: HashMap<String, String>,
     /// None: the app does not say
@@ -332,6 +334,14 @@ fn read(remote: &str, user: bool, dir: &Path, langs: &[String]) -> std::io::Resu
     }))
 }
 
+impl Details {
+    /// One picture of the app, about this wide.
+    pub fn picture(&self, width: i32) -> Option<String> {
+        let all = &self.shots.first()?.images;
+        all.iter().find(|i| i.0 >= width).or(all.last()).map(|i| i.2.clone())
+    }
+}
+
 impl App {
     /// The file with its icon, for about this many pixels.
     pub fn icon(&self, size: i32) -> Option<PathBuf> {
@@ -374,6 +384,14 @@ fn details(xml: &str, langs: &[String]) -> Option<Details> {
         .filter(|s| !s.1.images.is_empty())
         .collect();
     shots.sort_by_key(|s| s.0);
+    let videos = child(&c, "screenshots")
+        .into_iter()
+        .flat_map(|s| s.children().filter(|s| s.has_tag_name("screenshot")).collect::<Vec<_>>())
+        .filter_map(|s| {
+            let v = s.children().filter(|v| v.has_tag_name("video")).find(|v| suits(v, langs).is_some())?;
+            Video::new(v.text()?, &text(local(&s, "caption", langs)))
+        })
+        .collect();
     let mut releases: Vec<Release> = child(&c, "releases")
         .into_iter()
         .flat_map(|r| r.children().filter(|r| r.has_tag_name("release")).collect::<Vec<_>>())
@@ -383,6 +401,7 @@ fn details(xml: &str, langs: &[String]) -> Option<Details> {
     Some(Details {
         description: blocks(&c, langs),
         shots: shots.into_iter().map(|s| s.1).collect(),
+        videos,
         releases,
         urls: c.children().filter(|u| u.has_tag_name("url")).filter_map(|u| Some((u.attribute("type")?.to_string(), u.text()?.trim().to_string()))).filter(|u| u.1.starts_with("http")).collect(),
         age: child(&c, "content_rating").map(|r| r.children().filter(|a| a.has_tag_name("content_attribute")).map(|a| age(a.attribute("id").unwrap_or(""), a.text().unwrap_or("").trim())).max().unwrap_or(0)),
@@ -519,6 +538,7 @@ mod tests {
         assert_eq!(d.description[0], Block::Text("A <i>small</i> &amp; quick painting app.".into()));
         assert_eq!(d.description[1], Block::Item("•\u{2002}Layers".into()));
         assert_eq!(d.shots.len(), 2);
+        assert_eq!(d.videos.iter().map(|v| (v.url.as_str(), v.caption.as_str())).collect::<Vec<_>>(), [("https://example.org/film.webm", "It moves")]);
         assert_eq!(d.shots[0].caption, "The canvas");
         assert_eq!(d.shots[0].images.iter().map(|i| i.0).collect::<Vec<_>>(), [320, 640]);
         assert_eq!(d.releases.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(), ["2.0", "1.0"]);

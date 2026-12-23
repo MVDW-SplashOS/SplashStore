@@ -1,11 +1,12 @@
 //! The page of one app.
 
-use crate::cards::{color, label, on_local, shelf, tint, Getter};
+use crate::cards::{color, frame, label, on_local, shelf, sideways, tint, Getter};
 use crate::catalog::{App, Block, Details, Kind, Release, Shot};
 use crate::fold::Fold;
 use crate::front::{self, Review};
 use crate::safety::{self, Level};
 use crate::shop::{Shop, State};
+use crate::video::{self, Player, Video};
 use crate::{discover, flatpak, grid, images};
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
@@ -218,8 +219,9 @@ pub fn page(shop: &Rc<Shop>, a: &Arc<App>, hands: &discover::Hands) -> gtk::Widg
     }
     b.append(&facts);
 
-    if !d.shots.is_empty() {
-        b.append(&shots(&d.shots));
+    let films = videos(shop, &a.id, &d);
+    if !d.shots.is_empty() || !films.is_empty() {
+        b.append(&shots(&films, &d.shots));
     }
 
     if !d.description.is_empty() {
@@ -393,8 +395,32 @@ pub fn page(shop: &Rc<Shop>, a: &Arc<App>, hands: &discover::Hands) -> gtk::Widg
 
 const HIGH: i32 = 340;
 
-fn shots(all: &[Shot]) -> gtk::Widget {
+/// Ours and its own, each once.
+fn videos(shop: &Shop, id: &str, d: &Details) -> Vec<Video> {
+    let mut all = shop.front.borrow().videos.get(id).cloned().unwrap_or_default();
+    for v in &d.videos {
+        if !all.iter().any(|x| x.url == v.url) {
+            all.push(v.clone());
+        }
+    }
+    // a video without a picture of its own looks like the app
+    for v in all.iter_mut().filter(|v| v.posters.is_empty()) {
+        v.posters.extend(d.picture(1200));
+    }
+    all
+}
+
+fn shots(films: &[Video], all: &[Shot]) -> gtk::Widget {
     let row = gtk::Box::builder().spacing(12).build();
+    for (i, v) in films.iter().enumerate() {
+        let urls = v.posters.clone();
+        let none = gtk::Image::builder().icon_name("video-x-generic-symbolic").pixel_size(48).build();
+        let p = frame((HIGH * 16 / 9, HIGH), move || urls, Some(video::badge(36).upcast()), &none);
+        let button = gtk::Button::builder().child(&p).css_classes(["flat", "shot-button", "video"]).tooltip_text(if v.caption.is_empty() { "Play Video" } else { &v.caption }).build();
+        let (films, all) = (films.to_vec(), all.to_vec());
+        button.connect_clicked(move |b| large(&films, &all, i).present(Some(b)));
+        row.append(&button);
+    }
     for (i, s) in all.iter().enumerate() {
         let want = HIGH * 2;
         let (w, h, url) = s.images.iter().find(|i| i.1 >= want).or(s.images.last()).cloned().unwrap_or_default();
@@ -411,17 +437,30 @@ fn shots(all: &[Shot]) -> gtk::Widget {
             }
         });
         let button = gtk::Button::builder().child(&wait).css_classes(["flat", "shot-button"]).tooltip_text(if s.caption.is_empty() { "View Large" } else { &s.caption }).build();
-        let list = all.to_vec();
-        button.connect_clicked(move |b| large(&list, i).present(Some(b)));
+        let (films, list) = (films.to_vec(), all.to_vec());
+        button.connect_clicked(move |b| large(&films, &list, films.len() + i).present(Some(b)));
         row.append(&button);
     }
-    let v = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&row).css_classes(["shots"]).build();
+    let v = sideways(&row);
+    v.add_css_class("shots");
     v.upcast()
 }
 
-/// The screenshots as large as the window allows.
-fn large(all: &[Shot], at: usize) -> adw::Dialog {
-    let c = adw::Carousel::builder().spacing(24).vexpand(true).build();
+/// The videos and screenshots as large as the window allows. Opened at a
+/// video, it plays.
+pub fn large(films: &[Video], all: &[Shot], at: usize) -> adw::Dialog {
+    let c = adw::Carousel::builder().spacing(24).hexpand(true).vexpand(true).build();
+    let mut players = Vec::new();
+    for v in films {
+        let (w, p) = Player::new(v);
+        players.push(p);
+        let b = column(12);
+        b.set_hexpand(true);
+        b.append(&w);
+        b.append(&gtk::Label::builder().label(&v.caption).wrap(true).css_classes(["dim-label"]).margin_bottom(12).visible(!v.caption.is_empty()).build());
+        c.append(&b);
+    }
+    let n = films.len() + all.len();
     for s in all {
         let p = gtk::Picture::builder().content_fit(gtk::ContentFit::ScaleDown).alternative_text(&s.caption).hexpand(true).vexpand(true).build();
         if let Some(i) = s.images.last() {
@@ -437,14 +476,21 @@ fn large(all: &[Shot], at: usize) -> adw::Dialog {
     view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
     let b = column(6);
     b.append(&c);
-    b.append(&adw::CarouselIndicatorDots::builder().carousel(&c).visible(all.len() > 1).build());
+    b.append(&adw::CarouselIndicatorDots::builder().carousel(&c).visible(n > 1).build());
     view.set_content(Some(&b));
-    let d = adw::Dialog::builder().title("Screenshots").child(&view).content_width(1100).content_height(760).build();
+    let d = adw::Dialog::builder().title(if films.is_empty() { "Screenshots" } else { "Pictures and Videos" }).child(&view).content_width(1100).content_height(760).build();
     let keys = gtk::EventControllerKey::new();
     let me = c.downgrade();
+    let ps = players.clone();
     keys.connect_key_pressed(move |_, key, _, _| {
         let Some(c) = me.upgrade() else { return glib::Propagation::Proceed };
         let (now, n) = (c.position().round() as i32, c.n_pages() as i32);
+        if key == gtk::gdk::Key::space {
+            if let Some(p) = ps.get(now as usize) {
+                p.toggle();
+                return glib::Propagation::Stop;
+            }
+        }
         let to = match key {
             gtk::gdk::Key::Left => now - 1,
             gtk::gdk::Key::Right => now + 1,
@@ -453,10 +499,23 @@ fn large(all: &[Shot], at: usize) -> adw::Dialog {
         c.scroll_to(&c.nth_page(to.clamp(0, n - 1) as u32), true);
         glib::Propagation::Stop
     });
+    // before the button with the focus takes the space bar
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     d.add_controller(keys);
+    let ps = players.clone();
+    c.connect_page_changed(move |_, now| {
+        // only the one that is looked at makes a sound
+        ps.iter().enumerate().filter(|p| p.0 != now as usize).for_each(|p| p.1.pause(true));
+    });
     c.connect_map(move |c| {
-        let c = c.clone();
-        glib::idle_add_local_once(move || c.scroll_to(&c.nth_page(at as u32), false));
+        let (c, p) = (c.clone(), players.get(at).cloned());
+        glib::idle_add_local_once(move || {
+            c.scroll_to(&c.nth_page(at as u32), false);
+            // it may be closed again already
+            if let Some(p) = p.filter(|_| c.is_mapped()) {
+                p.start();
+            }
+        });
     });
     d
 }

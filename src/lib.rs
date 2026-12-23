@@ -10,9 +10,11 @@ pub mod grid;
 pub mod gui;
 pub mod images;
 pub mod mine;
+mod mpv;
 pub mod prefs;
 pub mod safety;
 pub mod shop;
 pub mod ui;
+pub mod video;
 
 pub const APP_ID: &str = "com.splashos.Store";

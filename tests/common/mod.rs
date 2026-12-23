@@ -53,7 +53,9 @@ pub fn click(w: &impl IsA<gtk::Widget>, text: &str) {
 pub fn shot(w: &impl IsA<gtk::Widget>, name: &str) {
     if let Some(dir) = std::env::var_os("SPLASH_SHOTS") {
         settle(350);
-        splash_store::ui::screenshot(w, &Path::new(&dir).join(format!("{name}.png")));
+        if !splash_store::ui::screenshot(w, &Path::new(&dir).join(format!("{name}.png"))) {
+            eprintln!("no picture of {name}");
+        }
     }
 }
 
@@ -82,7 +84,8 @@ impl Stage {
         std::env::set_var("LANGUAGE", "");
         std::env::set_var("SPLASH_STORE_FRONT", format!("file://{}/front.json", dir.display()));
         std::env::set_var("SPLASH_STORE_REVIEWS", format!("file://{}/reviews.json", dir.display()));
-        std::fs::write(dir.join("front.json"), FRONT).unwrap();
+        std::fs::write(dir.join("front.json"), FRONT.replace("@DIR@", &format!("file://{}", dir.display()))).unwrap();
+        run("ffmpeg", &["-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:d=3", "-f", "lavfi", "-i", "sine=d=3", "-c:v", "mpeg4", "-c:a", "aac", dir.join("film.mp4").to_str().unwrap()]);
         std::fs::write(dir.join("reviews.json"), REVIEWS).unwrap();
         std::fs::create_dir_all(dir.join("home/.config/splashos/settings")).unwrap();
         std::fs::write(dir.join("home/.config/splashos/settings/com.splashos.Store.json"), r#"{"scope": "user", "notify": false}"#).unwrap();
@@ -148,8 +151,8 @@ impl Drop for Stage {
     }
 }
 
-const FRONT: &str = r##"{"version":1,"today":"org.example.Paint","stories":[{"kicker":"Try it","title":"A Story","summary":"Two apps","text":"Why these two.","color":"#c01c28","apps":["org.example.Chess","org.example.Write","not.here.X"]}],
-"trending":["org.example.Chess","org.example.Paint"],"popular":["org.example.Write"],"new":["org.example.Term"],"ratings":{"org.example.Paint":[4.4,120],"org.example.Chess":[5,1]}}"##;
+const FRONT: &str = r##"{"version":1,"today":"org.example.Paint","stories":[{"kicker":"Try it","title":"A Story","summary":"Two apps","text":"Why these two.","color":"#c01c28","banner":"catalog/shot.png","apps":["org.example.Chess","org.example.Write","not.here.X"]}],
+"trending":["org.example.Chess","org.example.Paint"],"popular":["org.example.Write"],"new":["org.example.Term"],"videos":{"org.example.Paint":[{"url":"@DIR@/film.mp4","caption":"Three seconds"}],"org.example.Chess":[{"url":"@DIR@/nothing.webm"}]},"ratings":{"org.example.Paint":[4.4,120],"org.example.Chess":[5,1]}}"##;
 const REVIEWS: &str = r#"[{"rating":100,"summary":"Lovely","description":"Paints well","user_display":"Ann","version":"2.0","date_created":1790000000},
 {"rating":40,"summary":"Hm","description":"Too small for me","user_display":"Bob","version":"1.0","date_created":1780000000},
 {"rating":80,"summary":"a","description":"b"},{"rating":80,"summary":"The fourth","description":"d"}]"#;

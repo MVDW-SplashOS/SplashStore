@@ -2,9 +2,9 @@
 
 The app store of SplashOS, written in Rust with GTK 4 and libadwaita: the front page of Apple's App Store in a window that follows GNOME's design.
 
-- **Discover**: the app of the day, stories about a few apps that belong together, and what is trending, popular, new, and made for SplashOS.
+- **Discover**: the app of the day, illustrated stories about a few apps that belong together, videos, a numbered chart, and what is trending, new, and made for SplashOS, with a picture of what each looks like.
 - **Search**: just start typing. Names, keywords and what an app does; the most popular of the good matches first.
-- **An app**: screenshots, what it is, what is new, ratings and reviews, its size and age rating, its add-ons, and in plain words what it may do on your computer.
+- **An app**: videos and screenshots, what it is, what is new, ratings and reviews, its size and age rating, its add-ons, and in plain words what it may do on your computer.
 - **Terminal**: compilers and other tools without a window. The page says what to type, and Open starts them in a terminal.
 - **Installed** and **Updates**: open, uninstall (its data to the trash if you want), remove what no app needs any more, and see what is new before you update.
 - Updates by itself, in the background and not on a metered connection. That, and whether apps are for everyone or only for you, is in Settings, under Apps.
@@ -16,17 +16,21 @@ From the sources flatpak has. On SplashOS that is <https://usrpkg.splashos.com>:
 
 Reviews are from [ODRS](https://odrs.gnome.org), which GNOME and KDE use as well. They can be read here, not written. The Store sends the service the app and your language, and nothing that says who you are.
 
+## Videos
+
+They come from `videos.yml` in UserPackages, and from what apps bring themselves (`<video>` in AppStream). Only the picture is fetched until you press play. Then libmpv plays the file, or what yt-dlp finds on YouTube: a small version within seconds, which goes over into a sharp one. A page with a video of YouTube asks YouTube for its picture.
+
 ## Building
 
     cargo build --release
 
-Needs GTK 4.12, libadwaita 1.5 and libflatpak 1.12, and `curl` to run. `packaging/` is the recipe for SplashBuilder; every push to `main` publishes the package.
+Needs GTK 4.12, libadwaita 1.5, libflatpak 1.12 and libmpv, and `curl` and `yt-dlp` to run. `packaging/` is the recipe for SplashBuilder; every push to `main` publishes the package.
 
 `splash-store --updates` does the background updates once.
 
 ## Tests
 
-`cargo test`. The window test makes a flatpak repository of tiny apps (it needs `flatpak` and `ostree`) and really installs, updates and removes them, in a folder of its own and without the network:
+`cargo test`. The window test makes a flatpak repository of tiny apps (it needs `flatpak`, `ostree` and `ffmpeg`) and really installs, updates and removes them, in a folder of its own and without the network:
 
     env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 GTK_A11Y=none GSETTINGS_BACKEND=memory \
       dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a cargo test --test gui

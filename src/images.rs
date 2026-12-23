@@ -41,9 +41,15 @@ fn get(url: &str) -> Result<gdk::Texture, String> {
 
 /// Shows a picture of the web; `done` hears whether it worked.
 pub fn picture(p: &gtk::Picture, url: &str, done: impl Fn(bool) + 'static) {
-    let (weak, url) = (p.downgrade(), url.to_string());
+    let url = url.to_string();
+    first(p, move || vec![url], done);
+}
+
+/// Shows the first of these that there is. `urls` is asked off the main thread.
+pub fn first(p: &gtk::Picture, urls: impl FnOnce() -> Vec<String> + Send + 'static, done: impl Fn(bool) + 'static) {
+    let weak = p.downgrade();
     glib::spawn_future_local(async move {
-        let t = gio::spawn_blocking(move || get(&url)).await;
+        let t = gio::spawn_blocking(move || urls().iter().find_map(|u| get(u).ok()).ok_or(())).await;
         let Some(p) = weak.upgrade() else { return };
         match t {
             Ok(Ok(t)) => {

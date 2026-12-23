@@ -4,7 +4,7 @@ use crate::catalog::{App, Kind};
 use crate::images;
 use crate::shop::{News, Shop, State};
 use adw::prelude::*;
-use gtk::{gdk, pango};
+use gtk::{gdk, glib, pango};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::f64::consts::PI;
@@ -112,11 +112,17 @@ pub struct Tile {
     rating: gtk::Label,
     getter: Rc<Getter>,
     shop: Rc<Shop>,
+    small: bool,
 }
 
 impl Tile {
     pub fn new(shop: &Rc<Shop>) -> Rc<Tile> {
-        let icon = gtk::Image::builder().pixel_size(64).build();
+        Tile::sized(shop, false)
+    }
+
+    /// `small`: under a picture, or in a chart.
+    pub fn sized(shop: &Rc<Shop>, small: bool) -> Rc<Tile> {
+        let icon = gtk::Image::builder().pixel_size(if small { 48 } else { 64 }).build();
         let name = label("", &["heading"]);
         name.set_ellipsize(pango::EllipsizeMode::End);
         let sign = gtk::Image::builder().pixel_size(14).visible(false).build();
@@ -125,7 +131,7 @@ impl Tile {
         top.append(&sign);
         let summary = label("", &["dim-label", "caption"]);
         summary.set_ellipsize(pango::EllipsizeMode::End);
-        summary.set_lines(2);
+        summary.set_lines(if small { 1 } else { 2 });
         summary.set_wrap(true);
         let rating = label("", &["dim-label", "caption", "numeric"]);
         let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).valign(gtk::Align::Center).build();
@@ -133,11 +139,11 @@ impl Tile {
         words.append(&summary);
         words.append(&rating);
         let getter = Getter::new(shop);
-        let widget = gtk::Box::builder().spacing(12).css_classes(["tile"]).height_request(88).build();
+        let widget = gtk::Box::builder().spacing(12).css_classes(["tile"]).height_request(if small { 60 } else { 88 }).build();
         widget.append(&icon);
         widget.append(&words);
         widget.append(&getter.widget);
-        Rc::new(Tile { widget, icon, name, sign, summary, rating, getter, shop: shop.clone() })
+        Rc::new(Tile { widget, icon, name, sign, summary, rating, getter, shop: shop.clone(), small })
     }
 
     pub fn show(&self, a: &App) {
@@ -149,7 +155,7 @@ impl Tile {
         self.sign.set_icon_name(icon);
         self.sign.set_tooltip_text(tip.as_deref());
         let r = self.shop.front.borrow().ratings.get(&a.id).copied();
-        self.rating.set_visible(r.is_some());
+        self.rating.set_visible(r.is_some() && !self.small);
         if let Some((stars, _)) = r {
             self.rating.set_label(&format!("★ {stars:.1}"));
         }
@@ -167,21 +173,147 @@ pub fn sign(a: &App) -> (Option<&'static str>, Option<String>) {
     }
 }
 
-/// A few apps under a title. "See All" when there are more.
-pub fn shelf(shop: &Rc<Shop>, title: &str, apps: &[Arc<App>], most: usize, open: Rc<dyn Fn(&str)>, all: Option<Box<dyn Fn()>>) -> gtk::Box {
+pub type All = Option<Box<dyn Fn()>>;
+
+fn titled(title: &str, all: All) -> gtk::Box {
     let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let t = label(title, &["title-2"]);
     t.set_hexpand(true);
     t.set_margin_start(12);
     head.append(&t);
-    if let Some(all) = all.filter(|_| apps.len() > most) {
+    if let Some(all) = all {
         let more = gtk::Button::builder().label("See All").css_classes(["flat"]).build();
         more.update_property(&[gtk::accessible::Property::Label(&format!("See all of {title}"))]);
         more.connect_clicked(move |_| all());
         head.append(&more);
     }
     b.append(&head);
+    b
+}
+
+/// Things side by side under a title, further than the window goes: two
+/// buttons, a finger or the wheel bring the rest.
+pub fn strip(title: &str, all: All, space: i32, things: &[gtk::Widget]) -> gtk::Box {
+    let b = titled(title, all);
+    let row = gtk::Box::builder().spacing(space).css_classes(["strip"]).build();
+    things.iter().for_each(|t| row.append(t));
+    b.append(&sideways(&row));
+    b
+}
+
+/// What is wider than the window, with a button at each side that has more.
+pub fn sideways(row: &impl IsA<gtk::Widget>) -> gtk::Overlay {
+    let view = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).child(row).build();
+    let over = gtk::Overlay::builder().child(&view).build();
+    let at = view.hadjustment();
+    for (icon, tip, way, side) in [("go-previous-symbolic", "Back", -1.0, gtk::Align::Start), ("go-next-symbolic", "More", 1.0, gtk::Align::End)] {
+        let go = gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(["circular", "osd", "strip-go"]).halign(side).valign(gtk::Align::Center).margin_start(6).margin_end(6).visible(false).build();
+        let w = go.downgrade();
+        let show = move |a: &gtk::Adjustment| {
+            let more = if way < 0.0 { a.value() > a.lower() + 1.0 } else { a.value() + a.page_size() < a.upper() - 1.0 };
+            if let Some(w) = w.upgrade().filter(|w| w.is_visible() != more) {
+                // not while the row is being laid out
+                glib::idle_add_local_once(move || w.set_visible(more));
+            }
+        };
+        at.connect_changed(show.clone());
+        at.connect_value_changed(show);
+        let v = view.downgrade();
+        go.connect_clicked(move |_| {
+            let Some(v) = v.upgrade() else { return };
+            let a = v.hadjustment();
+            let to = (a.value() + way * a.page_size() * 0.85).clamp(a.lower(), (a.upper() - a.page_size()).max(a.lower()));
+            let a2 = a.clone();
+            adw::TimedAnimation::new(&v, a.value(), to, 350, adw::CallbackAnimationTarget::new(move |x| a2.set_value(x))).play();
+        });
+        over.add_overlay(&go);
+    }
+    over
+}
+
+/// A picture that comes from the web, at a fixed size. `inside` is over it.
+pub fn frame(size: (i32, i32), urls: impl FnOnce() -> Vec<String> + Send + 'static, inside: Option<gtk::Widget>, otherwise: &impl IsA<gtk::Widget>) -> gtk::Overlay {
+    let p = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).build();
+    let stack = gtk::Stack::builder().css_classes(["shot"]).overflow(gtk::Overflow::Hidden).transition_type(gtk::StackTransitionType::Crossfade).width_request(size.0).height_request(size.1).build();
+    stack.add_named(otherwise, Some("none"));
+    stack.add_named(&p, Some("picture"));
+    let s = stack.downgrade();
+    images::first(&p, urls, move |ok| {
+        if let Some(s) = s.upgrade().filter(|_| ok) {
+            s.set_visible_child_name("picture");
+        }
+    });
+    let o = gtk::Overlay::builder().child(&stack).build();
+    if let Some(i) = inside {
+        o.add_overlay(&i);
+    }
+    o
+}
+
+/// An app with a picture of it: what it looks like says more than its icon.
+/// `film`: the picture is that of a video, and pressing it does this.
+pub fn show(shop: &Rc<Shop>, a: &Arc<App>, open: &Rc<dyn Fn(&str)>, film: Option<(Vec<String>, Box<dyn Fn(&gtk::Button)>)>) -> gtk::Widget {
+    let (w, h) = (300, 188);
+    let icon = gtk::Image::builder().pixel_size(96).build();
+    images::icon(&icon, a.icon(128));
+    let none = adw::Bin::builder().child(&icon).build();
+    tint(&none, &color(a).unwrap_or("#77767b".into()));
+    let (posters, press) = film.unzip();
+    let sign = press.is_some().then(|| crate::video::badge(24).upcast());
+    let (app, langs) = (a.clone(), shop.langs.clone());
+    let picture = frame((w, h), move || posters.filter(|p| !p.is_empty()).unwrap_or_else(|| app.details(&langs).picture(2 * w).into_iter().collect()), sign, &none);
+    let words = if press.is_some() { format!("Watch {}", a.name) } else { format!("{}: {}", a.name, a.summary) };
+    let b = gtk::Button::builder().child(&picture).css_classes(["flat", "shot-button"]).build();
+    b.update_property(&[gtk::accessible::Property::Label(&words)]);
+    let t = Tile::sized(shop, true);
+    t.show(a);
+    let (id, o) = (a.id.clone(), open.clone());
+    b.connect_clicked(move |b| match &press {
+        Some(p) => p(b),
+        None => o(&id),
+    });
+    let click = gtk::GestureClick::new();
+    let (id, o) = (a.id.clone(), open.clone());
+    click.connect_released(move |_, _, _, _| o(&id));
+    t.widget.add_controller(click);
+    let all = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(w).hexpand(false).build();
+    all.append(&b);
+    all.append(&t.widget);
+    all.upcast()
+}
+
+/// The best of a chart with their numbers, three under each other.
+pub fn chart(shop: &Rc<Shop>, apps: &[Arc<App>], open: &Rc<dyn Fn(&str)>) -> Vec<gtk::Widget> {
+    let column = |(n, part): (usize, &[Arc<App>])| {
+        let l = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["chart"]).width_request(320).valign(gtk::Align::Start).build();
+        for (i, a) in part.iter().enumerate() {
+            let t = Tile::sized(shop, true);
+            t.show(a);
+            t.widget.set_hexpand(true);
+            let number = gtk::Label::builder().label(format!("{}", n * 3 + i + 1)).css_classes(["chart-number", "numeric"]).width_chars(2).build();
+            let row = gtk::Box::builder().spacing(12).build();
+            row.append(&number);
+            row.append(&t.widget);
+            let r = gtk::ListBoxRow::builder().child(&row).build();
+            r.update_property(&[gtk::accessible::Property::Label(&format!("{}: {}: {}", n * 3 + i + 1, a.name, a.summary))]);
+            l.append(&r);
+        }
+        let ids: Vec<String> = part.iter().map(|a| a.id.clone()).collect();
+        let open = open.clone();
+        l.connect_row_activated(move |_, r| {
+            if let Some(id) = ids.get(r.index() as usize) {
+                open(id);
+            }
+        });
+        l.upcast()
+    };
+    apps.chunks(3).enumerate().map(column).collect()
+}
+
+/// A few apps under a title. "See All" when there are more.
+pub fn shelf(shop: &Rc<Shop>, title: &str, apps: &[Arc<App>], most: usize, open: Rc<dyn Fn(&str)>, all: All) -> gtk::Box {
+    let b = titled(title, all.filter(|_| apps.len() > most));
     b.append(&flow(shop, &apps[..apps.len().min(most)], open));
     b
 }
@@ -220,7 +352,7 @@ pub fn tint(w: &impl IsA<gtk::Widget>, color: &str) {
     }
     if TINTS.with_borrow_mut(|t| t.insert(class.clone())) {
         let text = if light(&c) { "rgb(0 0 0 / 0.85)" } else { "white" };
-        crate::ui::style(&format!(".{class} {{ background: linear-gradient(135deg, color-mix(in srgb, {color} 88%, white), {color} 45%, color-mix(in srgb, {color} 82%, black)); color: {text}; }}"));
+        crate::ui::style(&format!(".{class} {{ background: {color}; color: {text}; }}"));
     }
     w.as_ref().add_css_class(&class);
 }
