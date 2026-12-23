@@ -1,10 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddbd0"/><stop offset="1" stop-color="#1668d6"/></linearGradient></defs>
-  <rect x="8" y="10" width="112" height="112" rx="26" fill="#000" opacity=".18"/>
-  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#g)"/>
-  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="25.25" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
-  <path d="M48 50v-7a16 16 0 0 1 32 0v7" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
-  <path d="M37 50h54a5 5 0 0 1 5 4.600l3 37a8 8 0 0 1-8 8.400H37a8 8 0 0 1-8-8.400l3-37a5 5 0 0 1 5-4.600z" fill="#fff"/>
-  <path d="M64 61c0 0 14 14.500 14 22.500a14 14 0 0 1-28 0C50 75.500 64 61 64 61z" fill="#1f86dc"/>
-  <path d="M57 84a7 7 0 0 0 7 7" fill="none" stroke="#fff" stroke-width="3.500" stroke-linecap="round" opacity=".85"/>
+  <!-- Store: a bag with a drop, in the style of Surf's icon -->
+  <defs>
+    <radialGradient id="g1" gradientUnits="userSpaceOnUse" cx="18" cy="22" r="122"><stop offset="0" stop-color="#66ecdc"/><stop offset="1" stop-color="#0a86c4"/></radialGradient>
+    <linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="35.2" y1="35.2" x2="97.6" y2="97.6"><stop offset="0" stop-color="#0874ac" stop-opacity="1"/><stop offset="1" stop-color="#3cc8d4" stop-opacity="1"/></linearGradient>
+    <filter id="g3" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.4"/><feOffset dx="-1" dy="1.5" result="o"/><feFlood flood-color="#003a5c" flood-opacity="0.25"/><feComposite in2="o" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <linearGradient id="g4" gradientUnits="userSpaceOnUse" x1="16" y1="83.2" x2="97.6" y2="30.4"><stop offset="0" stop-color="#dcfffb" stop-opacity="0.25"/><stop offset="1" stop-color="#dcfffb" stop-opacity="0.95"/></linearGradient>
+    <radialGradient id="g5" gradientUnits="userSpaceOnUse" cx="56" cy="34" r="34"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#93dcec"/></radialGradient>
+    <filter id="g6" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceAlpha" stdDeviation="1.8"/><feOffset dx="-1" dy="1.5" result="o"/><feFlood flood-color="#003a5c" flood-opacity="0.35"/><feComposite in2="o" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <radialGradient id="g7" gradientUnits="userSpaceOnUse" cx="48" cy="54" r="60"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#a6e2f2"/></radialGradient>
+    <filter id="g8" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.6"/><feOffset dx="-1.5" dy="2" result="o"/><feFlood flood-color="#003a5c" flood-opacity="0.42"/><feComposite in2="o" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <radialGradient id="g9" gradientUnits="userSpaceOnUse" cx="58" cy="68" r="28"><stop offset="0" stop-color="#3fd0e0"/><stop offset="1" stop-color="#0a72c8"/></radialGradient>
+    <filter id="g10" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceAlpha" stdDeviation="1.4"/><feOffset dx="-0.5" dy="1.2" result="o"/><feFlood flood-color="#003a5c" flood-opacity="0.3"/><feComposite in2="o" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="23.6" fill="url(#g1)"/>
+  <circle cx="64" cy="64" r="48" fill="url(#g2)" filter="url(#g3)"/>
+  <path d="M21.62 86.53A48 48 0 0 1 100.77 33.15A5.04 5.04 0 0 1 93.05 39.63L88.15 34.7L82.48 30.67L76.17 27.63L69.38 25.69L62.29 24.93L55.09 25.4L47.97 27.13L41.14 30.12L34.84 34.32L29.27 39.68L24.65 46.07L21.17 53.32L19.01 61.25L18.31 69.61L19.16 78.14L21.62 86.53z" fill="url(#g4)"/>
+  <path d="M50 54V44a14 14 0 0 1 28 0v10" fill="none" stroke="url(#g5)" stroke-width="6" stroke-linecap="round" filter="url(#g6)"/>
+  <path d="M41 50h46a6 6 0 0 1 6 5.500l2.600 33A8 8 0 0 1 87.600 97H40.400a8 8 0 0 1-8-8.500l2.600-33A6 6 0 0 1 41 50z" fill="url(#g7)" filter="url(#g8)"/>
+  <path d="M64 58c0 0 12.500 13 12.500 20.500a12.500 12.500 0 0 1-25 0C51.500 71 64 58 64 58z" fill="url(#g9)" filter="url(#g10)"/>
+  <path d="M57.500 79a6.500 6.500 0 0 0 6 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".9"/>
 </svg>
