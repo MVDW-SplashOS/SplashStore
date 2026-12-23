@@ -6,7 +6,7 @@ use common::*;
 use splash_store::flatpak::{self, Work, UPDATES};
 use splash_store::gui::{self, Place, Window};
 use splash_store::shop::State;
-use splash_store::{background, detail, prefs, ui};
+use splash_store::{background, detail, grid, prefs, ui};
 use std::rc::Rc;
 
 fn window(size: (i32, i32)) -> Rc<Window> {
@@ -345,13 +345,16 @@ fn look() {
     w.go(Place::Category(2));
     settle(800);
     shot(&w.window, "real-play");
+    w.go(Place::Category(grid::CATEGORIES.iter().position(|c| c.key == "terminal").unwrap()));
+    settle(800);
+    shot(&w.window, "real-terminal");
     w.go(Place::Search);
     settle(300);
     shot(&w.window, "real-search");
     w.entry.set_text("photo editor");
     settle(900);
     shot(&w.window, "real-found");
-    for (i, id) in ["org.kde.krita", "org.gnome.Fractal"].iter().enumerate() {
+    for (i, id) in ["org.kde.krita", "org.gnome.Fractal", "com.splashos.Rust"].iter().enumerate() {
         w.go(Place::Discover);
         w.open_app(id);
         settle(7000);
