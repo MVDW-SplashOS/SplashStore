@@ -11,6 +11,7 @@ pub mod gui;
 pub mod images;
 pub mod mine;
 mod mpv;
+pub mod place;
 pub mod prefs;
 pub mod safety;
 pub mod shop;

@@ -7,7 +7,7 @@ use crate::front::Story;
 use crate::grid::{self, Category, Grid, CATEGORIES};
 use crate::shop::{News, Shop, State};
 use crate::ui::{self, Settings};
-use crate::{detail, images, mine, APP_ID};
+use crate::{detail, images, mine, place, APP_ID};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::cell::{Cell, RefCell};
@@ -42,6 +42,10 @@ pub struct Window {
     settings: RefCell<Settings>,
     hands: RefCell<Option<Rc<Hands>>>,
     search: gtk::Stack,
+    /// works on without being seen
+    lingers: Cell<bool>,
+    /// for what is here to be known
+    waits: Cell<bool>,
 }
 
 thread_local! {
@@ -66,16 +70,32 @@ pub fn startup(app: &adw::Application) {
         }
     });
     app.add_action(&show);
+    place::tidy();
+    for (what, _) in WISHES {
+        let action = gio::SimpleAction::new(what, Some(glib::VariantTy::STRING));
+        let a = app.clone();
+        action.connect_activate(move |_, id| {
+            if let Some(id) = id.and_then(|v| v.str()) {
+                wish(&a, what, id);
+            }
+        });
+        app.add_action(&action);
+    }
 }
 
 pub fn activate(app: &adw::Application) -> Option<Rc<Window>> {
-    if let Some(w) = WINDOW.with_borrow(|w| w.clone()) {
-        w.window.present();
-        return Some(w);
-    }
-    let w = Window::new(app);
+    let w = hidden(app);
     w.window.present();
     w.shop.start();
+    Some(w)
+}
+
+/// The window, not on the screen yet when it is new.
+fn hidden(app: &adw::Application) -> Rc<Window> {
+    if let Some(w) = WINDOW.with_borrow(|w| w.clone()) {
+        return w;
+    }
+    let w = Window::new(app);
     gio::spawn_blocking(images::tidy);
     WINDOW.set(Some(w.clone()));
     // what is being installed is finished without a window
@@ -85,29 +105,82 @@ pub fn activate(app: &adw::Application) -> Option<Rc<Window>> {
         w.remember();
         if w.shop.at_work() {
             win.set_visible(false);
-            let hold = RefCell::new(Some(a.hold()));
-            let (shop, win) = (Rc::downgrade(&w.shop), win.downgrade());
-            glib::timeout_add_seconds_local(1, move || {
-                if win.upgrade().is_some_and(|w| w.is_visible()) {
-                    hold.take();
-                    return glib::ControlFlow::Break;
-                }
-                if shop.upgrade().is_some_and(|s| s.at_work()) {
-                    return glib::ControlFlow::Continue;
-                }
-                hold.take();
-                if let Some(w) = win.upgrade() {
-                    w.destroy();
-                }
-                WINDOW.set(None);
-                glib::ControlFlow::Break
-            });
+            linger(&a, &w);
             return glib::Propagation::Stop;
         }
         WINDOW.set(None);
         glib::Propagation::Proceed
     });
-    Some(w)
+    w
+}
+
+/// Without a window it goes on until the work is done.
+fn linger(app: &adw::Application, w: &Rc<Window>) {
+    if w.window.is_visible() || w.lingers.replace(true) {
+        return;
+    }
+    let hold = RefCell::new(Some(app.hold()));
+    let w = Rc::downgrade(w);
+    glib::timeout_add_seconds_local(1, move || {
+        if let Some(w) = w.upgrade() {
+            if !w.window.is_visible() && (w.shop.at_work() || w.waits.get()) {
+                return glib::ControlFlow::Continue;
+            }
+            w.lingers.set(false);
+            if !w.window.is_visible() {
+                w.window.destroy();
+                WINDOW.set(None);
+            }
+        }
+        hold.take();
+        glib::ControlFlow::Break
+    });
+}
+
+/// What the shell asks for: `splash-store --restore ID` and so on.
+pub const WISHES: [(&str, &str); 4] = [
+    ("restore", "Download an offloaded app again"),
+    ("offload", "Take an app away, but not its icon and data"),
+    ("stop", "Stop installing an app"),
+    ("uninstall", "Ask whether an app has to go"),
+];
+
+fn wish(app: &adw::Application, what: &str, id: &str) {
+    match what {
+        "restore" => {
+            let w = hidden(app);
+            // pressed again: how far it is, and the button to stop it
+            if w.busy(id) {
+                activate(app).inspect(|w| w.open_app(id));
+                return;
+            }
+            w.shop.restore(id);
+            linger(app, &w);
+        }
+        "stop" => {
+            if let Some(w) = WINDOW.with_borrow(|w| w.clone()) {
+                w.shop.cancel(id);
+            }
+        }
+        "offload" => {
+            let w = hidden(app);
+            w.waits.set(true);
+            let id = id.to_string();
+            w.when_known(move |w| {
+                w.waits.set(false);
+                w.shop.offload(&id);
+            });
+            linger(app, &w);
+        }
+        _ => {
+            let Some(w) = activate(app) else { return };
+            let id = id.to_string();
+            w.when_known(move |w| {
+                w.open_app(&id);
+                detail::remove(&w.shop, &id, &w.window);
+            });
+        }
+    }
 }
 
 /// appstream:ID links, .flatpakref and .flatpak files.
@@ -213,7 +286,7 @@ impl Window {
         });
         let found = Grid::new(&shop, go.clone());
         let search = gtk::Stack::new();
-        let w = Rc::new(Window { window, shop, split, sidebar, nav, root, entry, found, place: Cell::new(Place::Discover), places, title, badge, toasts, settings: RefCell::new(settings), hands: RefCell::default(), search });
+        let w = Rc::new(Window { window, shop, split, sidebar, nav, root, entry, found, place: Cell::new(Place::Discover), places, title, badge, toasts, settings: RefCell::new(settings), hands: RefCell::default(), search, lingers: Cell::new(false), waits: Cell::new(false) });
         to.replace(Rc::downgrade(&w));
         let (a, b, c) = (Rc::downgrade(&w), Rc::downgrade(&w), Rc::downgrade(&w));
         w.hands.replace(Some(Rc::new(Hands {
@@ -310,7 +383,17 @@ impl Window {
         }));
         let me = Rc::downgrade(self);
         let _ = self.shop.fail.replace(Box::new(move |name, why| {
+            glib::g_message!("splash-store", "{name}: {why}");
             let Some(w) = me.upgrade() else { return };
+            if !w.window.is_visible() {
+                let n = gio::Notification::new(&format!("{name}: that did not work"));
+                n.set_body(Some(why));
+                n.set_icon(&gio::ThemedIcon::new(APP_ID));
+                if let Some(app) = w.window.application() {
+                    app.send_notification(Some("failed"), &n);
+                }
+                return;
+            }
             let toast = adw::Toast::builder().title(format!("{name}: that did not work")).use_markup(false).button_label("_Details").timeout(0).build();
             let (win, name, why) = (w.window.downgrade(), name.to_string(), why.to_string());
             toast.connect_button_clicked(move |_| {
@@ -447,6 +530,25 @@ impl Window {
         }
         self.nav.push(&p);
         self.split.set_show_content(true);
+    }
+
+    /// Later, when it is known what is on this computer.
+    fn when_known(self: &Rc<Self>, f: impl FnOnce(&Rc<Window>) + 'static) {
+        self.shop.start();
+        let (me, f) = (Rc::downgrade(self), Cell::new(Some(f)));
+        let look = move || {
+            let Some(w) = me.upgrade() else { return glib::ControlFlow::Break };
+            if !w.shop.known.get() {
+                return glib::ControlFlow::Continue;
+            }
+            if let Some(f) = f.take() {
+                f(&w);
+            }
+            glib::ControlFlow::Break
+        };
+        if look() == glib::ControlFlow::Continue {
+            glib::timeout_add_local(std::time::Duration::from_millis(100), look);
+        }
     }
 
     pub fn open_app(self: &Rc<Self>, id: &str) {

@@ -94,6 +94,7 @@ impl Getter {
         self.button.set_label(match state {
             State::Update => "Update",
             State::Open => "Open",
+            State::Offloaded => "Download",
             _ => "Get",
         });
         let name = self.shop.app(&id).map(|a| a.name.clone()).unwrap_or_default();

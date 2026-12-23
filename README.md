@@ -7,6 +7,8 @@ The app store of SplashOS, written in Rust with GTK 4 and libadwaita: the front 
 - **An app**: videos and screenshots, what it is, what is new, ratings and reviews, its size and age rating, its add-ons, and in plain words what it may do on your computer.
 - **Terminal**: compilers and other tools without a window. The page says what to type, and Open starts them in a terminal.
 - **Installed** and **Updates**: open, uninstall (its data to the trash if you want), remove what no app needs any more, and see what is new before you update.
+- **Offload**: an app goes to save space, its icon and data stay. A press on the icon downloads it again, add-ons included. In the Uninstall dialog, and in the menu of an app in the launcher.
+- An app that is being installed is in the launcher at once, grey, with a bar that shows how far it is.
 - Updates by itself, in the background and not on a metered connection. That, and whether apps are for everyone or only for you, is in Settings, under Apps.
 - Opens `appstream:` links, `.flatpakref` and `.flatpak` files. What does not come from the Store is only installed after you agreed.
 
@@ -19,6 +21,10 @@ Reviews are from [ODRS](https://odrs.gnome.org), which GNOME and KDE use as well
 ## Videos
 
 They come from `videos.yml` in UserPackages, and from what apps bring themselves (`<video>` in AppStream). Only the picture is fetched until you press play. Then libmpv plays the file, or what yt-dlp finds on YouTube: a small version within seconds, which goes over into a sharp one. A page with a video of YouTube asks YouTube for its picture.
+
+## Icons of apps that are not here
+
+`src/place.rs` writes desktop files to `$XDG_RUNTIME_DIR/splash-store/installing` and `~/.local/share/splash-store/offloaded`. SplashShell adds both after all other data folders, so the app's own desktop file wins once it is there. How far an app is goes over the session bus: the signal `com.splashos.Store.Installing.Progress (sd)`, below 0 while it waits, 2 when it is over. The shell asks with `splash-store --restore ID`, `--offload ID`, `--stop ID` and `--uninstall ID`; the first three open no window.
 
 ## Building
 

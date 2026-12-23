@@ -3,6 +3,7 @@
 use crate::catalog::{self, App, Catalog, Kind};
 use crate::flatpak::{self, Event, Installed, Job, Local, Update, Work, CLEAN, UPDATES};
 use crate::front::{self, Front};
+use crate::place::{self, Away};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
@@ -17,6 +18,8 @@ pub enum State {
     Busy(Option<f64>),
     Update,
     Open,
+    /// its icon and data are here, it is not
+    Offloaded,
 }
 
 /// What changed.
@@ -43,6 +46,15 @@ pub struct Shop {
     cancels: RefCell<HashMap<String, gio::Cancellable>>,
     /// taken away together with what it kept
     forget: RefCell<HashSet<String>>,
+    /// goes, but its icon stays
+    leaving: RefCell<HashSet<String>>,
+    /// comes, with its icon already in the launcher
+    coming: RefCell<HashSet<String>>,
+    /// what is still done after a job
+    after: Cell<usize>,
+    started: Cell<bool>,
+    /// it is known what is here
+    pub known: Cell<bool>,
     rank: RefCell<HashMap<String, usize>>,
     watchers: RefCell<Vec<Watcher>>,
     jobs: mpsc::Sender<Job>,
@@ -68,6 +80,11 @@ impl Shop {
             busy: Default::default(),
             cancels: Default::default(),
             forget: Default::default(),
+            leaving: Default::default(),
+            coming: Default::default(),
+            after: Cell::new(0),
+            started: Cell::new(false),
+            known: Cell::new(false),
             rank: Default::default(),
             watchers: Default::default(),
             jobs: flatpak::worker(send),
@@ -111,6 +128,9 @@ impl Shop {
 
     /// First what is on the disk, then what the network has.
     pub fn start(self: &Rc<Self>) {
+        if self.started.replace(true) {
+            return;
+        }
         let me = self.clone();
         glib::spawn_future_local(async move {
             me.read().await;
@@ -169,6 +189,10 @@ impl Shop {
             (l, c)
         });
         if let Ok((l, c)) = r.await {
+            // installed again without the Store
+            if !self.known.replace(true) && !self.at_work() {
+                l.apps.iter().for_each(|a| place::forget(&a.id));
+            }
             self.local.replace(l);
             self.catalog.replace(Rc::new(c));
             self.rank();
@@ -214,6 +238,8 @@ impl Shop {
             State::Update
         } else if self.installed(id).is_some() {
             State::Open
+        } else if self.away(id).is_some() {
+            State::Offloaded
         } else {
             State::Get
         }
@@ -221,7 +247,7 @@ impl Shop {
 
     /// Whether anything is being done.
     pub fn at_work(&self) -> bool {
-        !self.cancels.borrow().is_empty()
+        !self.cancels.borrow().is_empty() || self.after.get() > 0
     }
 
     fn queue(&self, key: &str, work: Work) {
@@ -236,9 +262,63 @@ impl Shop {
     }
 
     pub fn install(&self, id: &str) {
-        if let Some(a) = self.app(id).filter(|_| self.installed(id).is_none()) {
+        if self.away(id).is_some() {
+            return self.restore(id);
+        }
+        if let Some(a) = self.app(id).filter(|_| self.installed(id).is_none() && !self.busy.borrow().contains_key(id)) {
+            // what has no window has no place among the icons
+            if !a.terminal {
+                place::begin(id, &a.name, a.icon(128), &a.categories);
+                self.coming.borrow_mut().insert(id.into());
+                place::tell(id, place::WAITS);
+            }
             self.queue(id, Work::Install { user: a.source.user, remote: a.source.remote.clone(), reference: a.reference.clone() });
         }
+    }
+
+    pub fn away(&self, id: &str) -> Option<Away> {
+        self.local.borrow().away.iter().find(|a| a.id == id).cloned()
+    }
+
+    /// Where an app can be had again; None when it could not come back.
+    fn back(&self, id: &str) -> Option<(Installed, Away)> {
+        let (here, app) = (self.installed(id)?, self.app(id).filter(|a| !a.terminal)?);
+        let known = self.local.borrow().catalogs.iter().any(|c| c.0 == here.origin && c.1 == here.user);
+        let (user, remote, reference) = if known { (here.user, here.origin.clone(), here.reference.clone()) } else { (app.source.user, app.source.remote.clone(), app.reference.clone()) };
+        let addons = self.catalog.borrow().addons_of(id).into_iter().filter(|x| self.has_addon(&x.reference)).map(|x| (x.source.user, x.source.remote.clone(), x.reference.clone())).collect();
+        let away = Away { id: id.into(), name: here.name.clone(), icon: None, user, remote, reference, size: here.size, addons };
+        Some((here, away))
+    }
+
+    pub fn can_offload(&self, id: &str) -> bool {
+        self.back(id).is_some()
+    }
+
+    /// Takes an app away, but not its icon and data.
+    pub fn offload(&self, id: &str) {
+        if self.busy.borrow().contains_key(id) {
+            return;
+        }
+        let Some((here, away)) = self.back(id) else {
+            return (self.fail.borrow())(&self.name(id), "The Store does not have this app, so it could not bring it back");
+        };
+        if let Err(e) = place::put_away(&here, &away, self.app(id).and_then(|a| a.icon(128))) {
+            place::forget(id);
+            return (self.fail.borrow())(&here.name, &e);
+        }
+        self.leaving.borrow_mut().insert(id.into());
+        self.queue(id, Work::Remove { user: here.user, reference: here.reference });
+    }
+
+    /// Brings an offloaded app back. Also before it is known what is here.
+    pub fn restore(&self, id: &str) {
+        if self.busy.borrow().contains_key(id) {
+            return;
+        }
+        let Some(a) = place::away().into_iter().find(|a| a.id == id) else { return };
+        self.coming.borrow_mut().insert(id.into());
+        place::tell(id, place::WAITS);
+        self.queue(id, Work::Install { user: a.user, remote: a.remote, reference: a.reference });
     }
 
     /// An add-on, under its own reference.
@@ -251,12 +331,25 @@ impl Shop {
         self.local.borrow().others.iter().any(|r| r == reference)
     }
 
-    pub fn remove(&self, id: &str, forget: bool) {
+    pub fn remove(self: &Rc<Self>, id: &str, forget: bool) {
         if let Some(a) = self.installed(id) {
             if forget {
                 self.forget.borrow_mut().insert(id.into());
             }
             self.queue(id, Work::Remove { user: a.user, reference: a.reference });
+        } else if self.away(id).is_some() && !self.busy.borrow().contains_key(id) {
+            place::forget(id);
+            if forget {
+                let id = id.to_string();
+                self.after.set(self.after.get() + 1);
+                let me = self.clone();
+                glib::spawn_future_local(async move {
+                    let _ = gio::spawn_blocking(move || flatpak::forget(&id)).await;
+                    me.after.set(me.after.get() - 1);
+                });
+            }
+            self.local.borrow_mut().away.retain(|a| a.id != id);
+            self.tell(News::Local, id);
         }
     }
 
@@ -310,6 +403,7 @@ impl Shop {
     pub fn press(&self, id: &str) {
         match self.state(id) {
             State::Get => self.install(id),
+            State::Offloaded => self.restore(id),
             State::Busy(_) => self.cancel(id),
             State::Update => self.update(id),
             State::Open => self.open(id),
@@ -320,13 +414,17 @@ impl Shop {
         match key {
             UPDATES => "Updates".into(),
             CLEAN => "Cleaning up".into(),
-            _ => self.app(key).map(|a| a.name.clone()).or_else(|| self.installed(key).map(|a| a.name)).or_else(|| self.catalog.borrow().addons.iter().find(|a| a.reference == key).map(|a| a.name.clone())).unwrap_or(key.into()),
+            _ => self.app(key).map(|a| a.name.clone()).or_else(|| self.installed(key).map(|a| a.name)).or_else(|| place::away().into_iter().find(|a| a.id == key).map(|a| a.name)).or_else(|| self.catalog.borrow().addons.iter().find(|a| a.reference == key).map(|a| a.name.clone())).unwrap_or(key.into()),
         }
     }
 
     fn event(self: &Rc<Self>, e: Event) {
+        let done = matches!(e, Event::Done(_));
         let key = match e {
             Event::Progress(id, p) => {
+                if self.coming.borrow().contains(&id) {
+                    place::tell(&id, p);
+                }
                 self.busy.borrow_mut().insert(id.clone(), Some(p));
                 return self.tell(News::Progress, &id);
             }
@@ -345,12 +443,27 @@ impl Shop {
             }
         };
         let whole = self.cancels.borrow_mut().remove(&key).is_some();
+        if self.leaving.borrow_mut().remove(&key) && !done {
+            place::forget(&key);
+        }
+        if self.coming.borrow_mut().remove(&key) {
+            if done {
+                let addons = place::away().into_iter().find(|a| a.id == key).map(|a| a.addons).unwrap_or_default();
+                place::forget(&key);
+                for (user, remote, reference) in addons {
+                    self.queue(&reference.clone(), Work::Install { user, remote, reference });
+                }
+            }
+            place::end(&key);
+            place::tell(&key, place::OVER);
+        }
         if key == UPDATES {
             // apps that were under way when it stopped
             let others: Vec<String> = self.cancels.borrow().keys().cloned().collect();
             self.busy.borrow_mut().retain(|k, _| others.contains(k));
         }
         let me = self.clone();
+        me.after.set(me.after.get() + 1);
         glib::spawn_future_local(async move {
             if let Ok(l) = gio::spawn_blocking(flatpak::local).await {
                 me.local.replace(l);
@@ -367,6 +480,7 @@ impl Shop {
                 me.look().await;
             }
             me.tell(News::Local, &key);
+            me.after.set(me.after.get() - 1);
         });
     }
 }

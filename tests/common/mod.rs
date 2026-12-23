@@ -75,7 +75,7 @@ impl Stage {
     pub fn new() -> Stage {
         let dir = std::env::temp_dir().join(format!("splash-store-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (var, sub) in [("HOME", "home"), ("XDG_CONFIG_HOME", "home/.config"), ("XDG_CACHE_HOME", "home/.cache"), ("XDG_DATA_HOME", "home/.local/share"), ("FLATPAK_USER_DIR", "flatpak")] {
+        for (var, sub) in [("HOME", "home"), ("XDG_CONFIG_HOME", "home/.config"), ("XDG_CACHE_HOME", "home/.cache"), ("XDG_DATA_HOME", "home/.local/share"), ("FLATPAK_USER_DIR", "flatpak"), ("XDG_RUNTIME_DIR", "run")] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::env::set_var(var, dir.join(sub));
         }

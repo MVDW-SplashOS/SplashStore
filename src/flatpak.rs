@@ -1,6 +1,7 @@
 //! Everything that asks flatpak: what is here, what is newer, and the work
 //! itself. All of it is slow: never on the main thread.
 
+use crate::place::{self, Away};
 use crate::prefs;
 use gtk::gio;
 use libflatpak::prelude::*;
@@ -44,6 +45,8 @@ pub struct Update {
 #[derive(Clone, Debug, Default)]
 pub struct Local {
     pub apps: Vec<Installed>,
+    /// not here, but their icon and data are
+    pub away: Vec<Away>,
     /// references of runtimes and add-ons
     pub others: Vec<String>,
     /// remote, for one user, its catalogue
@@ -151,6 +154,8 @@ pub fn local() -> Local {
         l.unused.1 += unused.iter().map(|r| r.installed_size()).sum::<u64>();
     }
     l.apps.sort_by_key(|a| a.name.to_lowercase());
+    l.away = place::away();
+    l.away.retain(|a| !l.apps.iter().any(|b| b.id == a.id));
     l
 }
 
@@ -217,8 +222,9 @@ pub fn worker(events: async_channel::Sender<Event>) -> mpsc::Sender<Job> {
     std::thread::spawn(move || {
         for job in jobs {
             let e = match run(&job, &events) {
-                _ if job.cancel.is_cancelled() => Event::Cancelled(job.key),
+                // stopped too late is done
                 Ok(()) => Event::Done(job.key),
+                Err(_) if job.cancel.is_cancelled() => Event::Cancelled(job.key),
                 Err(e) => Event::Failed(job.key, e),
             };
             if events.send_blocking(e).is_err() {
@@ -231,7 +237,7 @@ pub fn worker(events: async_channel::Sender<Event>) -> mpsc::Sender<Job> {
 
 fn run(job: &Job, events: &async_channel::Sender<Event>) -> Result<(), String> {
     if job.cancel.is_cancelled() {
-        return Ok(());
+        return Err("Stopped".into());
     }
     let user = prefs::now().for_user;
     let to = || sorted(user).into_iter().next().ok_or("flatpak does not work here".to_string());
@@ -271,7 +277,11 @@ fn transaction(i: &Installation, job: &Job, events: &async_channel::Sender<Event
     // runtimes the system has need not be here a second time
     t.add_default_dependency_sources();
     t.set_no_interaction(QUIET.load(Ordering::Relaxed));
-    add(&t).map_err(text)?;
+    match add(&t) {
+        // an add-on may have come back with its app
+        Err(e) if e.matches(libflatpak::Error::AlreadyInstalled) => return Ok(()),
+        r => r.map_err(text)?,
+    }
 
     // by weight: the download, and a little for the rest
     let weigh = |o: &libflatpak::TransactionOperation| o.download_size() as f64 + 200_000.0;

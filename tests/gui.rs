@@ -7,7 +7,7 @@ use common::*;
 use splash_store::flatpak::{self, Work, UPDATES};
 use splash_store::gui::{self, Place, Window};
 use splash_store::shop::State;
-use splash_store::{background, detail, grid, prefs, ui};
+use splash_store::{background, detail, grid, place, prefs, ui};
 use std::rc::Rc;
 
 fn window(size: (i32, i32)) -> Rc<Window> {
@@ -43,6 +43,7 @@ fn main() {
     search(&w);
     one_app(&w, &stage);
     lists(&w, &stage);
+    offloading(&w, &stage);
     updates(&w, &stage);
     trouble(&w, &stage);
     files(&w, &stage);
@@ -238,6 +239,83 @@ fn lists(w: &Rc<Window>, stage: &Stage) {
     until("its row", || !says(&w.root, "Chess"));
 }
 
+fn offloading(w: &Rc<Window>, stage: &Stage) {
+    let id = "org.example.Paint";
+    let brushes = "runtime/org.example.Paint.Brushes/x86_64/stable";
+    let icon = |dir: std::path::PathBuf, id: &str| gio::DesktopAppInfo::from_filename(dir.join(format!("applications/{id}.desktop")));
+    // how far it is, for the shell
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+    let heard: Rc<std::cell::RefCell<Vec<(String, f64)>>> = Rc::default();
+    let h = heard.clone();
+    #[allow(deprecated)]
+    bus.signal_subscribe(None, Some("com.splashos.Store.Installing"), None, None, None, gio::DBusSignalFlags::NONE, move |_, _, _, _, _, v| h.borrow_mut().push(v.get().unwrap()));
+    let app = w.window.application().unwrap();
+    app.set_default();
+
+    // the icon is there before the app is
+    let chess = "org.example.Chess";
+    w.shop.install(chess);
+    let i = std::fs::read_to_string(place::installing().join("applications").join(format!("{chess}.desktop"))).unwrap();
+    assert!(i.contains("X-SplashOS-State=installing") && i.contains("Name=Chess"), "{i}");
+    until("chess", || w.shop.state(chess) == State::Open);
+    assert!(icon(place::installing(), chess).is_none() && !place::installing().join(format!("applications/{chess}.desktop")).exists());
+    until("over", || heard.borrow().last() == Some(&(chess.to_string(), place::OVER)));
+    assert_eq!(heard.borrow()[0], (chess.to_string(), place::WAITS));
+    assert!(heard.borrow().iter().any(|h| (0.0..=1.0).contains(&h.1)));
+    // stopped: the icon goes
+    w.shop.remove(chess, false);
+    until("chess is gone", || w.shop.state(chess) == State::Get && !w.shop.at_work());
+    w.shop.install(chess);
+    w.shop.cancel(chess);
+    until("stopped", || !w.shop.at_work());
+    // or it was there already
+    w.shop.remove(chess, false);
+    until("no chess", || w.shop.state(chess) == State::Get && !w.shop.at_work());
+    assert!(!place::installing().join(format!("applications/{chess}.desktop")).exists());
+
+    // offloaded, with an add-on and data
+    let x = w.shop.catalog.borrow().addons_of(id)[0].clone();
+    w.shop.addon(&x, true);
+    until("the add-on", || w.shop.has_addon(brushes) && !w.shop.at_work());
+    let kept = stage.dir.join(format!("home/.var/app/{id}/data"));
+    std::fs::create_dir_all(&kept).unwrap();
+    w.go(Place::Installed);
+    let d = detail::remove(&w.shop, id, &w.window).unwrap();
+    settle(300);
+    shot(&w.window, "offload-dialog");
+    click(&d, "Offload");
+    until("offloaded", || w.shop.state(id) == State::Offloaded && !w.shop.at_work());
+    assert!(stage.version(id).is_none() && kept.exists());
+    let text = std::fs::read_to_string(place::offloaded().join(format!("applications/{id}.desktop"))).unwrap();
+    assert!(text.contains("Exec=splash-store --restore org.example.Paint") && text.contains("X-SplashOS-State=offloaded"), "{text}");
+    let away = w.shop.away(id).unwrap();
+    assert_eq!((away.remote.as_str(), away.user, away.addons.len()), ("splashos", true, 1));
+    assert!(away.icon.as_ref().is_some_and(|i| i.exists()), "{away:?}");
+    until("in the list", || says(&w.root, "Offloaded") && says(&w.root, "Its data is kept"));
+    shot(&w.window, "offloaded");
+
+    // and back, with the add-on
+    w.shop.press(id);
+    until("it is back", || w.shop.state(id) == State::Open && w.shop.has_addon(brushes) && !w.shop.at_work());
+    assert!(kept.exists() && place::away().is_empty() && !away.icon.unwrap().exists());
+    w.shop.addon(&x, false);
+    until("no add-on", || !w.shop.has_addon(brushes) && !w.shop.at_work());
+
+    // taken away for good, from where it is offloaded
+    w.shop.install(chess);
+    until("chess", || w.shop.state(chess) == State::Open && !w.shop.at_work());
+    w.shop.offload(chess);
+    until("offloaded", || w.shop.state(chess) == State::Offloaded && !w.shop.at_work());
+    let data = stage.dir.join(format!("home/.var/app/{chess}"));
+    std::fs::create_dir_all(&data).unwrap();
+    let d = detail::remove(&w.shop, chess, &w.window).unwrap();
+    every::<gtk::CheckButton>(&d.extra_child().unwrap().parent().unwrap())[0].set_active(true);
+    settle(300);
+    click(&d, "Uninstall");
+    until("forgotten", || w.shop.state(chess) == State::Get && !data.exists());
+    assert!(place::away().is_empty());
+}
+
 fn updates(w: &Rc<Window>, stage: &Stage) {
     w.shop.install("org.example.Write");
     until("write", || w.shop.state("org.example.Write") == State::Open);
@@ -293,9 +371,12 @@ fn trouble(w: &Rc<Window>, stage: &Stage) {
 
     // stopped while it waits
     w.shop.clean();
+    w.shop.remove("org.example.Write", false);
     w.shop.install("org.example.Chess");
     w.shop.press("org.example.Chess");
     until("stopped", || !w.shop.at_work() && w.shop.state("org.example.Chess") == State::Get);
+    w.shop.install("org.example.Write");
+    until("write is back", || !w.shop.at_work() && w.shop.state("org.example.Write") == State::Open);
     assert!(stage.version("org.example.Chess").is_none());
 
     // not in any catalogue

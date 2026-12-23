@@ -17,7 +17,7 @@ fn icon(shop: &Shop, id: &str) -> gtk::Image {
         // not in a catalogue: the one it brought along
         let p = shop.installed(id)?.place.join("../export/share/icons/hicolor");
         [("128x128", "png"), ("scalable", "svg"), ("256x256", "png"), ("64x64", "png"), ("48x48", "png")].iter().map(|(d, e)| p.join(d).join("apps").join(format!("{id}.{e}"))).find(|p| p.exists())
-    });
+    }).or_else(|| shop.away(id)?.icon);
     images::icon(&i, path);
     i
 }
@@ -48,7 +48,7 @@ pub fn installed(shop: &Rc<Shop>, open: Rc<dyn Fn(&str)>) -> gtk::Widget {
     let fill = Rc::new(move || {
         clear(&to);
         let l = s.local.borrow().clone();
-        if l.apps.is_empty() {
+        if l.apps.is_empty() && l.away.is_empty() {
             to.append(&adw::StatusPage::builder().icon_name("application-x-executable-symbolic").title("No Apps Yet").description("Apps you get from the Store are here").vexpand(true).build());
         }
         let mut apps = l.apps.clone();
@@ -74,6 +74,27 @@ pub fn installed(shop: &Rc<Shop>, open: Rc<dyn Fn(&str)>) -> gtk::Widget {
             rows.append(&row);
         }
         if rows.first_child().is_some() {
+            to.append(&rows);
+        }
+        if !l.away.is_empty() {
+            to.append(&label("Offloaded", &["title-3"]));
+            let rows = list();
+            for a in &l.away {
+                let row = adw::ActionRow::builder().title(glib::markup_escape_text(&s.name(&a.id))).subtitle(format!("Its data is kept · {} freed", bytes(a.size))).activatable(true).build();
+                row.add_prefix(&icon(&s, &a.id));
+                let trash = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(format!("Uninstall {}", a.name)).css_classes(["flat", "circular"]).valign(gtk::Align::Center).build();
+                let (s2, id) = (s.clone(), a.id.clone());
+                trash.connect_clicked(move |b| {
+                    detail::remove(&s2, &id, b);
+                });
+                let g = Getter::new(&s);
+                g.set(&a.id);
+                row.add_suffix(&trash);
+                row.add_suffix(&g.widget);
+                let (open, id) = (open.clone(), a.id.clone());
+                row.connect_activated(move |_| open(&id));
+                rows.append(&row);
+            }
             to.append(&rows);
         }
         if l.unused.0 > 0 {
