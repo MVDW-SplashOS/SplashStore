@@ -404,11 +404,12 @@ fn film(w: &Rc<Window>) {
         settle(100);
     }
     println!("plays after {:.1} s: {:?}", t.elapsed().as_secs_f64(), clock());
-    for i in 0..3 {
-        settle(5000);
-        println!("{:?}", clock());
-        shot(&w.window, &format!("real-film{i}"));
-    }
+    settle(2000);
+    // a window that draws all the time has no picture to give
+    click(&d, "Pause");
+    settle(500);
+    println!("{:?}", clock());
+    shot(&w.window, "real-film");
     d.force_close();
     settle(1000);
     println!("closed");
