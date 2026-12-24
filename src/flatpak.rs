@@ -119,6 +119,30 @@ fn sorted(for_user: bool) -> Vec<Installation> {
     all
 }
 
+/// What comes free when these folders of apps and runtimes go, all together.
+/// The sizes flatpak tells count a file that several have for each of them,
+/// and languages that were never downloaded.
+pub fn freed(dirs: &[PathBuf]) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    // by file: its names in here, all its names, what it takes
+    let mut files: std::collections::HashMap<(u64, u64), (u64, u64, u64)> = Default::default();
+    let mut todo = dirs.to_vec();
+    let mut folders = 0;
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                folders += m.blocks() * 512;
+                todo.push(e.path());
+            } else {
+                files.entry((m.dev(), m.ino())).or_insert((0, m.nlink(), m.blocks() * 512)).0 += 1;
+            }
+        }
+    }
+    // one more name is in flatpak's repository, and goes too
+    folders + files.values().filter(|(here, all, _)| here + 1 >= *all).map(|f| f.2).sum::<u64>()
+}
+
 pub fn local() -> Local {
     let mut l = Local::default();
     for i in sorted(prefs::now().for_user) {
@@ -151,7 +175,7 @@ pub fn local() -> Local {
         }
         let unused = i.list_unused_refs(None, NO).unwrap_or_default();
         l.unused.0 += unused.len();
-        l.unused.1 += unused.iter().map(|r| r.installed_size()).sum::<u64>();
+        l.unused.1 += freed(&unused.iter().filter_map(|r| r.deploy_dir()).map(|d| PathBuf::from(d.as_str())).collect::<Vec<_>>());
     }
     l.apps.sort_by_key(|a| a.name.to_lowercase());
     l.away = place::away();
