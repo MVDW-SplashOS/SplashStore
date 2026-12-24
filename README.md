@@ -32,7 +32,7 @@ They come from `videos.yml` in UserPackages, and from what apps bring themselves
 
 Needs GTK 4.12, libadwaita 1.5, libflatpak 1.12 and libmpv, and `curl` and `yt-dlp` to run. `packaging/` is the recipe for SplashBuilder; every push to `main` publishes the package.
 
-`splash-store --updates` does the background updates once.
+`splash-store --updates` does the background updates once. `--storage` prints what the apps and their data take, as JSON, and `--clean` removes what no app needs any more; Settings › Storage uses both (`src/storage.rs`).
 
 ## Tests
 

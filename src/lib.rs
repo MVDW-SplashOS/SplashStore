@@ -7,6 +7,7 @@ mod mpv;
 pub mod place;
 pub mod prefs;
 pub mod shop;
+pub mod storage;
 pub mod video;
 
 // the pages, which the website shows too

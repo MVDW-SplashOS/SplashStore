@@ -273,12 +273,19 @@ fn offloading(w: &Rc<Window>, stage: &Stage) {
     until("no chess", || w.shop.state(chess) == State::Get && !w.shop.at_work());
     assert!(!place::installing().join(format!("applications/{chess}.desktop")).exists());
 
+    // as Settings › Storage is told
+    let report = splash_store::storage::now();
+    let paint = report["apps"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap().clone();
+    assert!(paint["offload"] == true && paint["size"].as_u64().unwrap() > 0 && paint["icon"].is_string(), "{report}");
+    assert_eq!(report["offloaded"], serde_json::json!([]));
+
     // offloaded, with an add-on and data
     let x = w.shop.catalog.borrow().addons_of(id)[0].clone();
     w.shop.addon(&x, true);
     until("the add-on", || w.shop.has_addon(brushes) && !w.shop.at_work());
     let kept = stage.dir.join(format!("home/.var/app/{id}/data"));
     std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("drawing"), "x").unwrap();
     w.go(Place::Installed);
     let d = detail::remove(&w.shop, id, &w.window).unwrap();
     settle(300);
@@ -288,6 +295,9 @@ fn offloading(w: &Rc<Window>, stage: &Stage) {
     assert!(stage.version(id).is_none() && kept.exists());
     let text = std::fs::read_to_string(place::offloaded().join(format!("applications/{id}.desktop"))).unwrap();
     assert!(text.contains("Exec=splash-store --restore org.example.Paint") && text.contains("X-SplashOS-State=offloaded"), "{text}");
+    let report = splash_store::storage::now();
+    assert!(!report["apps"].as_array().unwrap().iter().any(|a| a["id"] == id));
+    assert!(report["offloaded"][0]["id"] == id && report["offloaded"][0]["data"].as_u64().unwrap() > 0, "{report}");
     let away = w.shop.away(id).unwrap();
     assert_eq!((away.remote.as_str(), away.user, away.addons.len()), ("splashos", true, 1));
     assert!(away.icon.as_ref().is_some_and(|i| i.exists()), "{away:?}");
