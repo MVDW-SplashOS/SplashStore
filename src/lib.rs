@@ -1,21 +1,16 @@
 pub mod background;
-pub mod cards;
-pub mod catalog;
 pub mod detail;
-pub mod discover;
 pub mod flatpak;
-pub mod fold;
-pub mod front;
-pub mod grid;
 pub mod gui;
-pub mod images;
 pub mod mine;
 mod mpv;
 pub mod place;
 pub mod prefs;
-pub mod safety;
 pub mod shop;
-pub mod ui;
 pub mod video;
+
+// the pages, which the website shows too
+pub use splash_store_ui::{cards, catalog, discover, front, grid};
+pub use splash_ui as ui;
 
 pub const APP_ID: &str = "com.splashos.Store";

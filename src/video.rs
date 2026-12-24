@@ -1,51 +1,14 @@
-//! Videos of an app: where they are, and what plays them. Nothing of a video
-//! is fetched before somebody presses play, only its picture.
+//! What plays the videos of an app. Nothing of one is fetched before somebody
+//! presses play, only its picture.
 
-use crate::images;
 use crate::mpv::{self, Event, Mpv};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
+use splash_store_ui::images;
+use splash_store_ui::video::{youtube, Play, Video};
 use std::cell::{Cell, RefCell};
 use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Video {
-    /// a file, or a page of YouTube
-    pub url: String,
-    pub caption: String,
-    /// pictures of it, the best first
-    pub posters: Vec<String>,
-}
-
-impl Video {
-    /// None for what is not an address of the web.
-    pub fn new(url: &str, caption: &str) -> Option<Video> {
-        let url = url.trim();
-        if !["https://", "http://", "file://"].iter().any(|s| url.starts_with(s)) || url.contains(char::is_whitespace) {
-            return None;
-        }
-        let posters = youtube(url).map(|id| ["maxresdefault", "hqdefault"].map(|n| format!("https://i.ytimg.com/vi/{id}/{n}.jpg")).to_vec()).unwrap_or_default();
-        Some(Video { url: url.into(), caption: caption.into(), posters })
-    }
-}
-
-/// The video an address of YouTube is about.
-fn youtube(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1;
-    let (host, path) = rest.split_once('/')?;
-    let host = host.trim_start_matches("www.").trim_start_matches("m.");
-    let id = match host {
-        "youtu.be" => path,
-        "youtube.com" | "youtube-nocookie.com" => match path.split_once("watch?") {
-            Some((_, q)) => q.split('&').find_map(|p| p.strip_prefix("v="))?,
-            None => path.strip_prefix("embed/").or(path.strip_prefix("shorts/"))?,
-        },
-        _ => return None,
-    };
-    let id = id.split(['?', '&', '#', '/']).next()?;
-    (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))).then(|| id.to_string())
-}
 
 /// What mpv can open: the picture, and the sound when that is apart. The
 /// quick way finds a small video in seconds, the other a sharp one later.
@@ -69,11 +32,6 @@ fn addresses(url: &str, quick: bool) -> Result<Vec<String>, String> {
 fn time(s: f64) -> String {
     let s = s.max(0.0) as u64;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
-}
-
-/// A round sign over a picture: this one moves.
-pub fn badge(size: i32) -> gtk::Image {
-    gtk::Image::builder().icon_name("media-playback-start-symbolic").pixel_size(size).css_classes(["play-badge"]).halign(gtk::Align::Center).valign(gtk::Align::Center).can_target(false).build()
 }
 
 /// One video with its buttons. It is its picture until it is played, and
@@ -103,7 +61,7 @@ impl Player {
     pub fn new(video: &Video) -> (gtk::Widget, Rc<Player>) {
         let poster = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).alternative_text(&video.caption).hexpand(true).vexpand(true).build();
         let all = video.posters.clone();
-        images::first(&poster, move || all, |_| ());
+        images::first(&poster, async move { all }, |_| ());
         let screen = adw::Bin::builder().hexpand(true).vexpand(true).build();
         let stack = gtk::Stack::builder().css_classes(["film"]).overflow(gtk::Overflow::Hidden).build();
         stack.add_named(&poster, Some("poster"));
@@ -357,6 +315,21 @@ impl Player {
     }
 }
 
+/// For the pages, which do not know about mpv.
+pub struct Handle(pub Rc<Player>);
+
+impl Play for Handle {
+    fn start(&self) {
+        self.0.start();
+    }
+    fn pause(&self, on: bool) {
+        self.0.pause(on);
+    }
+    fn toggle(&self) {
+        self.0.toggle();
+    }
+}
+
 /// mpv draws into a GtkGLArea.
 fn area(mpv: &Rc<Mpv>) -> gtk::GLArea {
     let area = gtk::GLArea::builder().hexpand(true).vexpand(true).auto_render(false).has_depth_buffer(false).build();
@@ -413,20 +386,6 @@ fn wayland(display: &gdk::Display) -> glib::ffi::gpointer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn videos() {
-        for u in ["https://www.youtube.com/watch?v=gqfLYIJMv7I", "https://www.youtube.com/watch?list=x&v=gqfLYIJMv7I", "https://youtu.be/gqfLYIJMv7I?t=3", "https://www.youtube.com/embed/gqfLYIJMv7I"] {
-            assert_eq!(Video::new(u, "").unwrap().posters[0], "https://i.ytimg.com/vi/gqfLYIJMv7I/maxresdefault.jpg", "{u}");
-        }
-        assert!(Video::new(" https://example.org/a.webm\n", "x").unwrap().posters.is_empty());
-        for u in ["https://www.youtube.com/watch?v=../../a", "https://example.org/watch?v=gqfLYIJMv7I"] {
-            assert!(Video::new(u, "").unwrap().posters.is_empty());
-        }
-        for u in ["", "javascript:x", "/etc/passwd", "https://a b", "--exec=x"] {
-            assert!(Video::new(u, "").is_none(), "{u}");
-        }
-    }
 
     #[test]
     fn times() {

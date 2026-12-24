@@ -4,7 +4,7 @@ use crate::cards::{label, on_local, Getter};
 use crate::catalog::Block;
 use crate::detail::{self, bytes};
 use crate::flatpak::{CLEAN, UPDATES};
-use crate::images;
+use splash_store_ui::images::{self, Icon};
 use crate::shop::{News, Shop, State};
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -13,12 +13,13 @@ use std::rc::Rc;
 
 fn icon(shop: &Shop, id: &str) -> gtk::Image {
     let i = gtk::Image::builder().pixel_size(48).build();
-    let path = shop.app(id).and_then(|a| a.icon(64 * i.scale_factor())).or_else(|| {
+    let own = || {
         // not in a catalogue: the one it brought along
         let p = shop.installed(id)?.place.join("../export/share/icons/hicolor");
         [("128x128", "png"), ("scalable", "svg"), ("256x256", "png"), ("64x64", "png"), ("48x48", "png")].iter().map(|(d, e)| p.join(d).join("apps").join(format!("{id}.{e}"))).find(|p| p.exists())
-    }).or_else(|| shop.away(id)?.icon);
-    images::icon(&i, path);
+    };
+    let icon = shop.app(id).and_then(|a| a.icon(64 * i.scale_factor()));
+    images::icon(&i, icon.or_else(|| own().or_else(|| shop.away(id)?.icon).map(Icon::File)));
     i
 }
 
@@ -65,7 +66,7 @@ pub fn installed(shop: &Rc<Shop>, open: Rc<dyn Fn(&str)>) -> gtk::Widget {
             trash.connect_clicked(move |b| {
                 detail::remove(&s2, &id, b);
             });
-            let g = Getter::new(&s);
+            let g = Getter::new(&s.pages());
             g.set(&a.id);
             row.add_suffix(&trash);
             row.add_suffix(&g.widget);
@@ -87,7 +88,7 @@ pub fn installed(shop: &Rc<Shop>, open: Rc<dyn Fn(&str)>) -> gtk::Widget {
                 trash.connect_clicked(move |b| {
                     detail::remove(&s2, &id, b);
                 });
-                let g = Getter::new(&s);
+                let g = Getter::new(&s.pages());
                 g.set(&a.id);
                 row.add_suffix(&trash);
                 row.add_suffix(&g.widget);
@@ -114,7 +115,7 @@ pub fn installed(shop: &Rc<Shop>, open: Rc<dyn Fn(&str)>) -> gtk::Widget {
     fill();
     let f = fill.clone();
     order.connect_selected_notify(move |_| f());
-    on_local(shop, &b, move || fill());
+    on_local(&shop.shelves, &b, move || fill());
     crate::discover::scroller(&b, 760)
 }
 
@@ -187,7 +188,7 @@ pub fn updates(shop: &Rc<Shop>, open: Rc<dyn Fn(&str)>) -> gtk::Widget {
             let under = [versions, if u.download > 0 { bytes(u.download) } else { String::new() }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
             let row = adw::ExpanderRow::builder().title(glib::markup_escape_text(&s.name(&u.id))).subtitle(glib::markup_escape_text(&under)).build();
             row.add_prefix(&icon(&s, &u.id));
-            let g = Getter::new(&s);
+            let g = Getter::new(&s.pages());
             g.set(&u.id);
             row.add_suffix(&g.widget);
             // what is new is read when somebody wants to know
@@ -196,7 +197,7 @@ pub fn updates(shop: &Rc<Shop>, open: Rc<dyn Fn(&str)>) -> gtk::Widget {
                 if filled.replace(true) {
                     return;
                 }
-                let notes = s2.app(&id).and_then(|a| a.details(&s2.langs).releases.into_iter().next()).map(|r| r.notes).unwrap_or_default();
+                let notes = s2.app(&id).and_then(|a| a.details(&s2.langs)?.releases.into_iter().next()).map(|r| r.notes).unwrap_or_default();
                 let text = notes.iter().map(|b| match b { Block::Text(t) | Block::Item(t) => t.as_str() }).collect::<Vec<_>>().join("\n");
                 let row = adw::ActionRow::builder().title(if text.is_empty() { "The developer does not say what is new" } else { &text }).title_lines(0).activatable(true).build();
                 row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));

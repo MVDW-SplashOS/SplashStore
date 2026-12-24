@@ -43,4 +43,4 @@ Needs GTK 4.12, libadwaita 1.5, libflatpak 1.12 and libmpv, and `curl` and `yt-d
 
 `SPLASH_SHOTS=folder` leaves pictures of every page there.
 
-`src/catalog.rs` reads the catalogue, `src/flatpak.rs` does the work, `src/shop.rs` is what all pages look at.
+The pages are in [SplashKit](https://github.com/MVDW-SplashOS/SplashKit) (`splash-store`), because the website shows them too; the catalogue is read there as well. `src/flatpak.rs` does the work, `src/shop.rs` is what all pages look at.

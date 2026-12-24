@@ -1,46 +1,34 @@
 //! What every page looks at: the catalogue, what is here, what is being done.
 
-use crate::catalog::{self, App, Catalog, Kind};
+use crate::catalog::{self, App, Catalog};
 use crate::flatpak::{self, Event, Installed, Job, Local, Update, Work, CLEAN, UPDATES};
-use crate::front::{self, Front};
+use crate::front;
 use crate::place::{self, Away};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
+use splash_store_ui::shop::{About, Here, Later, Shelves};
+pub use splash_store_ui::shop::{News, State};
+use splash_store_ui::video::{Play, Video};
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum State {
-    Get,
-    /// 0 to 1; before that it waits
-    Busy(Option<f64>),
-    Update,
-    Open,
-    /// its icon and data are here, it is not
-    Offloaded,
+fn address() -> String {
+    std::env::var("SPLASH_STORE_FRONT").unwrap_or_else(|_| front::FRONT.into())
 }
 
-/// What changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum News {
-    /// the catalogue or the front page: build again
-    Catalog,
-    /// what is here, or newer
-    Local,
-    /// how far one thing is
-    Progress,
+fn kept() -> PathBuf {
+    glib::user_cache_dir().join("splash-store/front.json")
 }
-
-type Watcher = (glib::WeakRef<gtk::Widget>, Box<dyn Fn(News, &str)>);
 
 pub struct Shop {
-    pub catalog: RefCell<Rc<Catalog>>,
-    pub front: RefCell<Rc<Front>>,
+    /// what there is; also reached as if it were this
+    pub shelves: Shelves,
     pub local: RefCell<Local>,
     pub updates: RefCell<Vec<Update>>,
-    pub langs: Vec<String>,
     /// how far, by app
     busy: RefCell<HashMap<String, Option<f64>>>,
     cancels: RefCell<HashMap<String, gio::Cancellable>>,
@@ -55,13 +43,8 @@ pub struct Shop {
     started: Cell<bool>,
     /// it is known what is here
     pub known: Cell<bool>,
-    rank: RefCell<HashMap<String, usize>>,
-    watchers: RefCell<Vec<Watcher>>,
     jobs: mpsc::Sender<Job>,
-    pub loading: Cell<bool>,
     pub checking: Cell<bool>,
-    /// why there is no catalogue
-    pub wrong: RefCell<Option<String>>,
     /// says something in a toast
     pub say: RefCell<Box<dyn Fn(&str)>>,
     /// says what went wrong with an app
@@ -72,11 +55,9 @@ impl Shop {
     pub fn new() -> Rc<Shop> {
         let (send, events) = async_channel::unbounded();
         let s = Rc::new(Shop {
-            catalog: Default::default(),
-            front: RefCell::new(Rc::new(front::old().unwrap_or_default())),
+            shelves: Shelves::new(catalog::languages()),
             local: Default::default(),
             updates: Default::default(),
-            langs: catalog::languages(),
             busy: Default::default(),
             cancels: Default::default(),
             forget: Default::default(),
@@ -85,16 +66,15 @@ impl Shop {
             after: Cell::new(0),
             started: Cell::new(false),
             known: Cell::new(false),
-            rank: Default::default(),
-            watchers: Default::default(),
             jobs: flatpak::worker(send),
-            loading: Cell::new(true),
             checking: Cell::new(false),
-            wrong: Default::default(),
             say: RefCell::new(Box::new(|_| ())),
             fail: RefCell::new(Box::new(|_, _| ())),
         });
-        s.rank();
+        // the front page of the last time, at once
+        if let Some(f) = std::fs::read_to_string(kept()).ok().and_then(|t| front::parse(&t, &address())) {
+            s.set_front(f);
+        }
         let me = Rc::downgrade(&s);
         glib::spawn_future_local(async move {
             while let Ok(e) = events.recv().await {
@@ -107,23 +87,9 @@ impl Shop {
         s
     }
 
-    /// Calls `f` for as long as the widget lives.
-    pub fn watch(&self, w: &impl IsA<gtk::Widget>, f: impl Fn(News, &str) + 'static) {
-        self.watchers.borrow_mut().push((w.as_ref().downgrade(), Box::new(f)));
-    }
-
-    fn tell(&self, news: News, id: &str) {
-        // a watcher may make widgets that watch
-        let all = self.watchers.take();
-        for (w, f) in &all {
-            if w.upgrade().is_some() {
-                f(news, id);
-            }
-        }
-        let mut now = self.watchers.borrow_mut();
-        let new = std::mem::take(&mut *now);
-        now.extend(all.into_iter().filter(|(w, _)| w.upgrade().is_some()));
-        now.extend(new);
+    /// For the pages, which know nothing of flatpak.
+    pub fn pages(self: &Rc<Self>) -> Rc<dyn splash_store_ui::shop::Shop> {
+        Rc::new(Counter(self.clone()))
     }
 
     /// First what is on the disk, then what the network has.
@@ -134,15 +100,15 @@ impl Shop {
         let me = self.clone();
         glib::spawn_future_local(async move {
             me.read().await;
-            let front = gio::spawn_blocking(front::load);
+            let front = glib::spawn_future_local(async { front::load(&address()).await });
             me.renew(6 * 3600).await;
             me.loading.set(false);
             me.tell(News::Catalog, "");
             match front.await {
-                Ok(Ok(f)) => {
-                    me.front.replace(Rc::new(f));
-                    me.rank();
-                    me.tell(News::Catalog, "");
+                Ok(Ok((f, text))) => {
+                    let _ = std::fs::create_dir_all(kept().parent().unwrap());
+                    let _ = std::fs::write(kept(), text);
+                    me.set_front(f);
                 }
                 Ok(Err(e)) => glib::g_message!("splash-store", "no front page: {e}"),
                 Err(_) => {}
@@ -194,37 +160,8 @@ impl Shop {
                 l.apps.iter().for_each(|a| place::forget(&a.id));
             }
             self.local.replace(l);
-            self.catalog.replace(Rc::new(c));
-            self.rank();
-            self.tell(News::Catalog, "");
+            self.set_catalog(c);
         }
-    }
-
-    fn rank(&self) {
-        let f = self.front.borrow().clone();
-        self.rank.replace(f.popular.iter().enumerate().map(|(i, a)| (a.clone(), i)).collect());
-    }
-
-    /// The smaller the more popular: the chart, then how many rated it.
-    pub fn popularity(&self, id: &str) -> usize {
-        let rated = || self.front.borrow().ratings.get(id).map_or(0, |r| r.1 as usize);
-        self.rank.borrow().get(id).copied().unwrap_or_else(|| 1_000_000 - rated().min(900_000))
-    }
-
-    pub fn app(&self, id: &str) -> Option<Arc<App>> {
-        self.catalog.borrow().get(id).cloned()
-    }
-
-    pub fn apps(&self, ids: &[String]) -> Vec<Arc<App>> {
-        let c = self.catalog.borrow();
-        ids.iter().filter_map(|i| c.get(i).cloned()).collect()
-    }
-
-    /// Ours, those only here first.
-    pub fn ours(&self) -> Vec<Arc<App>> {
-        let mut a: Vec<_> = self.catalog.borrow().apps.iter().filter(|a| a.kind != Kind::Upstream).cloned().collect();
-        a.sort_by_key(|a| (a.kind != Kind::Own, a.name.to_lowercase()));
-        a
     }
 
     pub fn installed(&self, id: &str) -> Option<Installed> {
@@ -268,7 +205,7 @@ impl Shop {
         if let Some(a) = self.app(id).filter(|_| self.installed(id).is_none() && !self.busy.borrow().contains_key(id)) {
             // what has no window has no place among the icons
             if !a.terminal {
-                place::begin(id, &a.name, a.icon(128), &a.categories);
+                place::begin(id, &a.name, a.icon_file(128), &a.categories);
                 self.coming.borrow_mut().insert(id.into());
                 place::tell(id, place::WAITS);
             }
@@ -302,7 +239,7 @@ impl Shop {
         let Some((here, away)) = self.back(id) else {
             return (self.fail.borrow())(&self.name(id), "The Store does not have this app, so it could not bring it back");
         };
-        if let Err(e) = place::put_away(&here, &away, self.app(id).and_then(|a| a.icon(128))) {
+        if let Err(e) = place::put_away(&here, &away, self.app(id).and_then(|a| a.icon_file(128))) {
             place::forget(id);
             return (self.fail.borrow())(&here.name, &e);
         }
@@ -482,5 +419,76 @@ impl Shop {
             me.tell(News::Local, &key);
             me.after.set(me.after.get() - 1);
         });
+    }
+}
+
+impl Deref for Shop {
+    type Target = Shelves;
+    fn deref(&self) -> &Shelves {
+        &self.shelves
+    }
+}
+
+/// What the pages see of it.
+pub struct Counter(pub Rc<Shop>);
+
+impl splash_store_ui::shop::Shop for Counter {
+    fn shelves(&self) -> &Shelves {
+        &self.0.shelves
+    }
+
+    fn state(&self, id: &str) -> State {
+        self.0.state(id)
+    }
+
+    fn press(&self, id: &str) {
+        self.0.press(id);
+    }
+
+    fn open(&self, id: &str) {
+        self.0.open(id);
+    }
+
+    fn again(&self) {
+        self.0.check();
+    }
+
+    fn here(&self, id: &str) -> Option<Here> {
+        self.0.installed(id).map(|a| Here { name: a.name, size: a.size })
+    }
+
+    fn remove(&self, id: &str, over: &gtk::Widget) {
+        crate::detail::remove(&self.0, id, over);
+    }
+
+    fn has_addon(&self, reference: &str) -> bool {
+        self.0.has_addon(reference)
+    }
+
+    fn addon(&self, a: &catalog::Addon, on: bool) {
+        self.0.addon(a, on);
+    }
+
+    fn about(&self, a: &Arc<App>) -> Later<Option<About>> {
+        let (user, remote, reference, here) = (a.source.user, a.source.remote.clone(), a.reference.clone(), self.0.installed(&a.id));
+        let find = move || flatpak::about(user, &remote, &reference).or_else(|| here.map(|h| (0, h.size, flatpak::metadata(&h))));
+        Box::pin(async move { gio::spawn_blocking(find).await.ok().flatten().map(|(download, disk, metadata)| About { download, disk, metadata }) })
+    }
+
+    fn play(&self, v: &Video) -> Option<(gtk::Widget, Rc<dyn Play>)> {
+        let (w, p) = crate::video::Player::new(v);
+        Some((w, Rc::new(crate::video::Handle(p))))
+    }
+
+    fn command(&self, a: &App) -> (String, String) {
+        if flatpak::commands() {
+            ("For the terminal: type".into(), a.commands.join("  "))
+        } else {
+            ("For the terminal".into(), format!("flatpak run {}", a.id))
+        }
+    }
+
+    fn reviews(&self) -> Option<String> {
+        Some(std::env::var("SPLASH_STORE_REVIEWS").unwrap_or_else(|_| front::REVIEWS.into()))
     }
 }
