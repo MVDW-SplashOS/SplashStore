@@ -26,6 +26,11 @@ fn main() -> gtk::glib::ExitCode {
                 eprintln!("splash-store: {e}");
                 return 1;
             }
+            // one that is still open since before an update
+            if !app.has_action(what) {
+                eprintln!("splash-store: the Store that is open does not know --{what}: close it first");
+                return 1;
+            }
             app.activate_action(what, Some(&id.to_variant()));
             if app.is_remote() {
                 if let Some(bus) = app.dbus_connection() {

@@ -236,6 +236,13 @@ impl Shop {
         if self.busy.borrow().contains_key(id) {
             return;
         }
+        if self.installed(id).is_none() {
+            // asked twice
+            if self.away(id).is_none() {
+                (self.fail.borrow())(&self.name(id), "It is not installed");
+            }
+            return;
+        }
         let Some((here, away)) = self.back(id) else {
             return (self.fail.borrow())(&self.name(id), "The Store does not have this app, so it could not bring it back");
         };

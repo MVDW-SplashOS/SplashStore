@@ -41,6 +41,8 @@ Needs GTK 4.12, libadwaita 1.5, libflatpak 1.12 and libmpv, and `curl` and `yt-d
     env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 GTK_A11Y=none GSETTINGS_BACKEND=memory \
       dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a cargo test --test gui
 
+`--test shell`, started the same way, runs the program as the menu of an icon in the shell does (`--offload`, `--restore`): without a window, with failures as notifications.
+
 `SPLASH_SHOTS=folder` leaves pictures of every page there.
 
 The pages are in [SplashKit](https://github.com/MVDW-SplashOS/SplashKit) (`splash-store`), because the website shows them too; the catalogue is read there as well. `src/flatpak.rs` does the work, `src/shop.rs` is what all pages look at.
