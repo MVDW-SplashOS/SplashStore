@@ -383,7 +383,7 @@ pub fn open(a: &Installed, context: Option<&impl IsA<gio::AppLaunchContext>>) ->
 
 /// An app without a window, in a terminal. False when there is none.
 pub fn open_terminal(id: &str) -> bool {
-    [&["xdg-terminal-exec"][..], &["ghostty", "-e"], &["gnome-terminal", "--"], &["x-terminal-emulator", "-e"]].iter().any(|t| {
+    [&["xdg-terminal-exec"][..], &["splash-terminal", "--"], &["gnome-terminal", "--"], &["x-terminal-emulator", "-e"]].iter().any(|t| {
         std::process::Command::new(t[0]).args(&t[1..]).args(["flatpak", "run", id]).spawn().map(|mut p| std::thread::spawn(move || p.wait())).is_ok()
     })
 }
