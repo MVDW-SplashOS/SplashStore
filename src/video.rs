@@ -9,24 +9,36 @@ use splash_store_ui::video::{youtube, Play, Video};
 use std::cell::{Cell, RefCell};
 use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 /// What mpv can open: the picture, and the sound when that is apart. The
 /// quick way finds a small video in seconds, the other a sharp one later.
 fn addresses(url: &str, quick: bool) -> Result<Vec<String>, String> {
     let mut c = Command::new("yt-dlp");
-    c.args(["-g", "--no-playlist", "--no-warnings", "--socket-timeout", "15"]);
+    c.args(["--no-playlist", "--no-warnings", "--socket-timeout", "15", "--print", "urls", "--print", "%(requested_formats.:.available_at,available_at)j"]);
     if quick {
         c.args(["--extractor-args", "youtube:player_client=android_vr", "-f", "b[height<=?480]/b"]);
     } else {
         c.args(["-f", "bv*[height<=?720]+ba/b[height<=?720]/b"]);
     }
     let out = c.arg("--").arg(url).stdin(Stdio::null()).output().map_err(|e| format!("yt-dlp: {e}"))?;
-    let found: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.starts_with("https://")).map(String::from).collect();
+    let said = String::from_utf8_lossy(&out.stdout);
+    let found: Vec<String> = said.lines().filter(|l| l.starts_with("https://")).map(String::from).collect();
+    // YouTube holds some back for a few seconds, and refuses who comes sooner
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    std::thread::sleep(held(&said, now));
     if found.is_empty() {
         Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("yt-dlp found nothing").into())
     } else {
         Ok(found)
     }
+}
+
+/// How long until everything yt-dlp found can be had: it says when, in
+/// seconds since 1970, on the line that is no address.
+fn held(said: &str, now: Duration) -> Duration {
+    let times = said.lines().filter(|l| !l.starts_with("https://")).flat_map(|l| l.split(|c: char| !c.is_ascii_digit())).filter_map(|n| n.parse().ok());
+    Duration::from_secs(times.max().unwrap_or(0)).saturating_sub(now).min(Duration::from_secs(30))
 }
 
 fn time(s: f64) -> String {
@@ -390,5 +402,12 @@ mod tests {
     #[test]
     fn times() {
         assert_eq!([0.0, 65.9, 3725.0, -1.0].map(time), ["0:00", "1:05", "1:02:05", "0:00"]);
+    }
+
+    #[test]
+    fn held_back() {
+        let now = Duration::from_secs(1000);
+        let wait = |line: &str| held(&format!("https://a/1005\nhttps://b/2000\n{line}\n"), now).as_secs();
+        assert_eq!([wait("[1004, 1006]"), wait("[990]"), wait("1003"), wait("null"), wait("NA"), wait("[99999999]")], [6, 0, 3, 0, 0, 30]);
     }
 }
